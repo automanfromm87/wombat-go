@@ -1,0 +1,13 @@
+.git
+bin/
+runs/
+*.test
+*.out
+.DS_Store
+.env
+wombatd.yaml
+/todos.db
+eval/benchmarks/runs/
+ui/node_modules/
+ui/dist/
+deploy/

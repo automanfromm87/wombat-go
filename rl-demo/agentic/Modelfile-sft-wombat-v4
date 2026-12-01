@@ -1,0 +1,11 @@
+# SFT-wombat v4 student (float32), served with the chat template embedded in
+# the GGUF (chat_format.serving_template via merge_adapter.py
+# --serving-template). No TEMPLATE line on purpose: Ollama then renders
+# with the GGUF's Jinja template, which matches the training format.
+FROM /Users/hebin/wombat-go/rl-demo/outputs/merged-sft-wombat-v4-f32.gguf
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1
+PARAMETER stop <|im_start|>
+PARAMETER stop <|im_end|>

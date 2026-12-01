@@ -15,8 +15,9 @@ import { OutboxPage } from './pages/OutboxPage'
 import { TimersPage } from './pages/TimersPage'
 import { ToolCallsPage } from './pages/ToolCallsPage'
 import { SettingsPage, TokenForm } from './pages/SettingsPage'
+import { RLPage } from './pages/RLPage'
 
-const TITLES = { home: '新对话', inbox: 'Inbox', outbox: 'Outbox', timers: '计时器', calls: '工具调用', settings: '设置', notfound: '找不到页面' } as const
+const TITLES = { home: '新对话', inbox: 'Inbox', outbox: 'Outbox', timers: '计时器', calls: '工具调用', settings: '设置', rl: 'Agentic RL', notfound: '找不到页面' } as const
 
 /** Until wombatd answers. */
 function Connecting({ down, error }: { down: boolean; error?: string }) {
@@ -96,6 +97,7 @@ function Workbench() {
       {route.name === 'timers' && <TimersPage />}
       {route.name === 'calls' && <ToolCallsPage />}
       {route.name === 'settings' && <SettingsPage />}
+      {route.name === 'rl' && <RLPage />}
       {route.name === 'notfound' && (
         <div className="main"><div className="empty"><div><div className="big">找不到这个页面</div><Link to="/">回到新对话</Link></div></div></div>
       )}

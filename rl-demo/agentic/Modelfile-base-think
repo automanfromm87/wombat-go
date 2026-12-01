@@ -1,0 +1,13 @@
+# Reference arm: base Qwen3-1.7B with the original Qwen3 chat template
+# embedded in its GGUF (thinking on by default, tool schemas as JSON).
+# Same weights as wombat-qsort-base-v3:1.7b; only the template differs.
+# The source GGUF below was deleted in the 2026-11-30 cleanup (Ollama keeps
+# its own copy). To rebuild: merge_adapter.py --dtype float32 --output
+# outputs/merged-qsort-base-f32 (no --serving-template), then convert it.
+FROM /Users/hebin/wombat-go/rl-demo/outputs/merged-qsort-base-f32.gguf
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1
+PARAMETER stop <|im_start|>
+PARAMETER stop <|im_end|>

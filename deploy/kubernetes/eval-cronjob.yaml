@@ -1,0 +1,91 @@
+# End-to-end evaluation as a CronJob. The runner talks to the wombatd
+# Service, to host Ollama (the judge), and to the Kubernetes API for the
+# pod-deletion persistence check, so it needs a ServiceAccount that may
+# list and delete wombatd pods in this namespace only. Trigger a run now
+# with: kubectl create job --from=cronjob/wombat-eval wombat-eval-manual-1 -n wombat
+# Read it with: kubectl logs -n wombat job/wombat-eval-manual-1
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wombat-eval
+  namespace: wombat
+  labels:
+    app: wombat-eval
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wombat-eval
+  namespace: wombat
+  labels:
+    app: wombat-eval
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wombat-eval
+  namespace: wombat
+  labels:
+    app: wombat-eval
+subjects:
+  - kind: ServiceAccount
+    name: wombat-eval
+    namespace: wombat
+roleRef:
+  kind: Role
+  name: wombat-eval
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: wombat-eval
+  namespace: wombat
+  labels:
+    app: wombat-eval
+spec:
+  # Sundays 03:00 Asia/Shanghai. Local Ollama time is the only cost, so a
+  # weekly cadence is enough; trigger manually for anything sooner.
+  schedule: "0 3 * * 0"
+  timeZone: Asia/Shanghai
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # Do not retry a flaky LLM run blindly: a failed run must be read,
+      # not re-run until it passes by luck.
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: wombat-eval
+        spec:
+          serviceAccountName: wombat-eval
+          restartPolicy: Never
+          containers:
+            - name: eval-e2e
+              image: eval-e2e:local
+              imagePullPolicy: Never
+              env:
+                - name: WOMBATD_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: wombatd-secrets
+                      key: server-token
+                # WOMBATD_BASE_URL, OLLAMA_BASE_URL, EVAL_MODELS and
+                # EVAL_JUDGE_MODEL all use their in-code defaults:
+                # the in-cluster Service, host Ollama, both models,
+                # gemma4:31b as judge.
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi

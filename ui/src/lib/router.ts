@@ -26,10 +26,12 @@ export type Route =
   | { name: 'timers' }
   | { name: 'calls' }
   | { name: 'settings' }
+  | { name: 'rl' }
   | { name: 'notfound' }
 
 export function matchRoute(path: string): Route {
   if (path === '/' || path === '') return { name: 'home' }
+  if (path === '/admin/rl' || path === '/admin/rl/' || path === '/rl' || path === '/rl/') return { name: 'rl' }
   const chat = path.match(/^\/c\/([^/]+)\/?$/)
   if (chat) return { name: 'chat', id: decodeURIComponent(chat[1]) }
   for (const name of ['inbox', 'outbox', 'timers', 'calls', 'settings'] as const) {

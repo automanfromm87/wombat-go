@@ -1,0 +1,18 @@
+# Durable workspace for the agent's files. tools.working_dir in the
+# wombatd config points here, so files the agent writes survive a pod
+# restart; without it they would live on the pod's ephemeral filesystem.
+# ReadWriteOnce fits the single-replica wombatd Deployment (Recreate
+# strategy), on the single Docker Desktop node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wombat-workspace
+  namespace: wombat
+  labels:
+    app: wombatd
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 10Gi

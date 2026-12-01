@@ -100,6 +100,7 @@ export function Sidebar({ route, collapsed, onToggle, width = 252, onWidth, onRe
       {nav('/outbox', 'outbox', 'upload', 'Outbox', pending)}
       {nav('/timers', 'timers', 'clock', '计时器')}
       {nav('/calls', 'calls', 'list', '工具调用')}
+      {nav('/admin/rl', 'rl', 'sparkle', 'Agentic RL')}
 
       <div className="sb-scroll">
         {loaded && sessions.length === 0 && <div className="sb-empty">还没有会话</div>}

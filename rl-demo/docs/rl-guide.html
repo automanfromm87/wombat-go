@@ -1,0 +1,1713 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从 0/12 到 12/12：零基础学会小模型 Agent 的训练（SFT · DAgger · GRPO）</title>
+<style>
+/* ---------- tokens (light) ---------- */
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-2: #f2f1ed;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --neg: #e34948;
+  --seg-ctx: #c3c2b7;
+  --wash-1: rgba(42, 120, 214, 0.10);
+  --wash-2: rgba(235, 104, 52, 0.10);
+  --good: #0ca30c;
+  --good-text: #006300;
+  --critical: #d03b3b;
+  --warning: #fab219;
+  --code-bg: #f2f1ed;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface: #1a1a19;
+  --surface-2: #232322;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --neg: #e66767;
+  --seg-ctx: #52514e;
+  --wash-1: rgba(57, 135, 229, 0.14);
+  --wash-2: rgba(217, 89, 38, 0.14);
+  --good: #0ca30c;
+  --good-text: #0ca30c;
+  --critical: #d03b3b;
+  --warning: #fab219;
+  --code-bg: #232322;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface: #1a1a19;
+    --surface-2: #232322;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10);
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --neg: #e66767;
+    --seg-ctx: #52514e;
+    --wash-1: rgba(57, 135, 229, 0.14);
+    --wash-2: rgba(217, 89, 38, 0.14);
+    --good: #0ca30c;
+    --good-text: #0ca30c;
+    --critical: #d03b3b;
+    --warning: #fab219;
+    --code-bg: #232322;
+  }
+}
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text-primary);
+  font: 16px/1.75 system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+a { color: var(--series-1); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, kbd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.86em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
+pre {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  line-height: 1.55;
+  margin: 14px 0;
+}
+pre .sp { color: var(--text-muted); }
+pre .tr { background: var(--wash-1); box-shadow: inset 3px 0 0 var(--series-1); border-radius: 2px; }
+pre .bad { background: var(--wash-2); box-shadow: inset 3px 0 0 var(--series-2); border-radius: 2px; }
+pre .cmt { color: var(--text-muted); }
+h1 { font-size: 2.05rem; line-height: 1.3; margin: 0 0 10px; letter-spacing: -0.01em; }
+h2 { font-size: 1.55rem; line-height: 1.35; margin: 64px 0 12px; padding-top: 8px; border-top: 1px solid var(--grid); }
+h3 { font-size: 1.18rem; margin: 34px 0 8px; }
+h4 { font-size: 1.02rem; margin: 22px 0 6px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 4px 0; }
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 600; background: var(--surface-2); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-muted); }
+.secondary { color: var(--text-secondary); }
+
+/* ---------- layout ---------- */
+#progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--series-1); z-index: 30; }
+.layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 40px; max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+nav.toc {
+  position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto;
+  padding: 28px 0 40px; font-size: 0.88rem; line-height: 1.5;
+}
+nav.toc .brand { font-weight: 700; margin-bottom: 12px; color: var(--text-primary); }
+nav.toc ol { list-style: none; padding: 0; margin: 0; }
+nav.toc li { margin: 2px 0; }
+nav.toc a { color: var(--text-secondary); display: block; padding: 3px 8px; border-radius: 6px; border-left: 2px solid transparent; }
+nav.toc a:hover { background: var(--surface-2); text-decoration: none; }
+nav.toc a.active { color: var(--text-primary); border-left-color: var(--series-1); background: var(--surface-2); }
+nav.toc .sub a { padding-left: 22px; font-size: 0.82rem; }
+main { padding: 28px 0 120px; max-width: 880px; }
+.theme-btn {
+  margin: 16px 0 0; font: inherit; font-size: 0.82rem; color: var(--text-secondary);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.toc { position: static; max-height: none; padding-bottom: 0; }
+}
+
+/* ---------- blocks ---------- */
+.lede { font-size: 1.08rem; color: var(--text-secondary); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 18px 0; }
+.callout { border-radius: 8px; padding: 12px 16px; margin: 16px 0; background: var(--surface); border: 1px solid var(--border); }
+.callout .tag { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text-secondary); display: block; margin-bottom: 2px; }
+.callout.key { box-shadow: inset 4px 0 0 var(--series-1); }
+.callout.bug { box-shadow: inset 4px 0 0 var(--critical); }
+.callout.ok { box-shadow: inset 4px 0 0 var(--good); }
+.callout.analogy { box-shadow: inset 4px 0 0 var(--series-2); }
+.callout p:first-of-type { margin-top: 2px; }
+details.deep { border: 1px solid var(--border); border-radius: 8px; padding: 0 16px; margin: 16px 0; background: var(--surface); }
+details.deep > summary { cursor: pointer; padding: 10px 0; font-weight: 600; color: var(--text-secondary); }
+details.deep[open] > summary { border-bottom: 1px solid var(--grid); margin-bottom: 8px; }
+details.deep > :last-child { margin-bottom: 14px; }
+details.quiz { border-bottom: 1px solid var(--grid); padding: 8px 0; }
+details.quiz > summary { cursor: pointer; font-weight: 600; }
+details.quiz > div { padding: 6px 0 4px 18px; color: var(--text-secondary); }
+.path-list code { white-space: nowrap; }
+
+/* hero + stat tiles */
+.hero { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; margin: 18px 0 6px; }
+.hero .fig { font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+.hero .fig .arrow { color: var(--text-muted); font-weight: 400; padding: 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 18px 0; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .label { font-size: 0.82rem; color: var(--text-secondary); }
+.tile .value { font-size: 1.6rem; font-weight: 650; line-height: 1.3; }
+.tile .delta { font-size: 0.82rem; color: var(--text-muted); }
+
+/* flow diagrams */
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 16px 0; }
+.flow .box { flex: 1 1 150px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 0.9rem; }
+.flow .box b { display: block; margin-bottom: 2px; }
+.flow .arrow { align-self: center; color: var(--text-muted); font-size: 1.2rem; }
+.steps { counter-reset: step; list-style: none; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding-left: 40px; margin: 12px 0; }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 2px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-secondary);
+  font-size: 0.85rem; font-weight: 700; text-align: center; line-height: 24px;
+}
+
+/* ---------- charts ---------- */
+.chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px 8px; margin: 18px 0; }
+.chart-card .ctitle { font-weight: 650; margin: 0; }
+.chart-card .csub { font-size: 0.85rem; color: var(--text-secondary); margin: 2px 0 8px; }
+.multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 24px; }
+svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
+svg.chart text { font: 12px system-ui, -apple-system, "PingFang SC", sans-serif; }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .axis { stroke: var(--axis); stroke-width: 1; }
+svg .tick { fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+svg .rowlabel { fill: var(--text-secondary); font-size: 12.5px; }
+svg .value { fill: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+svg .axislabel { fill: var(--text-muted); }
+svg .s1 { fill: var(--series-1); }
+svg .s2 { fill: var(--series-2); }
+svg .neg { fill: var(--neg); }
+svg .line.s1 { fill: none; stroke: var(--series-1); }
+svg .line.s2 { fill: none; stroke: var(--series-2); }
+svg .line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg .dot { stroke: var(--surface); stroke-width: 2; }
+svg .hit { fill: transparent; }
+svg .mark:hover path, svg .mark:focus path { opacity: 0.82; }
+svg .mark:focus { outline: none; }
+svg .mark:focus .hit { stroke: var(--axis); stroke-width: 1; }
+svg .crosshair { stroke: var(--axis); stroke-width: 1; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.85rem; color: var(--text-secondary); margin: 4px 0 6px; }
+.legend .k { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.legend .k.rect { width: 12px; height: 12px; border-radius: 3px; }
+.legend .k.linekey { width: 16px; height: 0; border-top: 2px solid; border-radius: 1px; }
+.k.s1 { background: var(--series-1); border-color: var(--series-1); }
+.k.s2 { background: var(--series-2); border-color: var(--series-2); }
+.k.linekey.s1 { background: none; border-top-color: var(--series-1); }
+.k.linekey.s2 { background: none; border-top-color: var(--series-2); }
+.k.ctx { background: var(--seg-ctx); }
+.k.neg { background: var(--neg); }
+details.table-view { margin: 6px 0 8px; font-size: 0.88rem; }
+details.table-view > summary { cursor: pointer; color: var(--text-muted); }
+#tooltip {
+  position: fixed; z-index: 50; pointer-events: none; min-width: 120px; max-width: 320px;
+  background: var(--surface); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; line-height: 1.45;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+}
+#tooltip .tt-title { color: var(--text-secondary); margin-bottom: 4px; }
+#tooltip .tt-row { display: flex; align-items: center; gap: 8px; }
+#tooltip .tt-row strong { font-variant-numeric: tabular-nums; }
+#tooltip .tt-row .nm { color: var(--text-secondary); }
+#tooltip .key { width: 14px; height: 0; border-top: 2px solid; flex: none; }
+#tooltip .key.s1 { border-top-color: var(--series-1); }
+#tooltip .key.s2 { border-top-color: var(--series-2); }
+#tooltip .key.neg { border-top-color: var(--neg); }
+#tooltip .key.ctx { border-top-color: var(--seg-ctx); }
+#tooltip .excerpt { margin-top: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 0.75rem; color: var(--text-secondary); white-space: pre-wrap; word-break: break-all; }
+
+/* token strip */
+.strip { display: flex; gap: 2px; height: 28px; margin: 10px 0 6px; background: var(--surface); }
+.strip .seg { border-radius: 4px; min-width: 3px; cursor: default; position: relative; display: flex; align-items: center; overflow: visible; }
+.strip .seg.train { background: var(--series-1); }
+.strip .seg.ctx { background: var(--seg-ctx); }
+.strip .seg span { color: #ffffff; font-size: 0.72rem; padding-left: 6px; white-space: nowrap; }
+.strip .seg.ctx span { color: #0b0b0b; }
+:root[data-theme="dark"] .strip .seg.ctx span { color: #f0efec; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .strip .seg.ctx span { color: #f0efec; } }
+.strip.focus-train .seg.ctx { opacity: 0.25; }
+.strip .seg:focus { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+.btn {
+  font: inherit; font-size: 0.85rem; color: var(--text-primary); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; margin: 2px 4px 2px 0;
+}
+.btn:hover { background: var(--surface-2); }
+.btn[aria-pressed="true"] { border-color: var(--series-1); box-shadow: inset 0 0 0 1px var(--series-1); }
+
+/* calculator */
+.calc .inputs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+.calc label { font-size: 0.88rem; color: var(--text-secondary); }
+.calc input[type=number] {
+  width: 76px; font: inherit; font-variant-numeric: tabular-nums; padding: 3px 6px; color: var(--text-primary);
+  background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
+}
+.calc .summary { font-size: 0.92rem; margin: 6px 0; }
+.calc .summary strong { font-variant-numeric: tabular-nums; }
+
+/* method comparison strips (chapter 16) */
+.strip-row { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 12px; align-items: center; margin: 8px 0; }
+.strip-row .strip { margin: 0; }
+.strip-label { font-size: 0.85rem; color: var(--text-secondary); line-height: 1.35; }
+.strip .seg.neg { background: var(--neg); }
+@media (max-width: 640px) { .strip-row { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+</head>
+<body>
+<div id="progress" aria-hidden="true"></div>
+<div id="tooltip" role="status" hidden></div>
+
+<div class="layout">
+<nav class="toc" aria-label="目录">
+  <div class="brand">目录</div>
+  <ol id="toc-list">
+    <li><a href="#s0">0 · 一页看懂</a></li>
+    <li><a href="#s1">1 · 我们要解决的问题</a></li>
+    <li><a href="#s2">2 · 零基础必备概念</a></li>
+    <li class="sub"><a href="#s2-1">2.1 模型眼里只有 token</a></li>
+    <li class="sub"><a href="#s2-2">2.2 Agent 怎么做事</a></li>
+    <li class="sub"><a href="#s2-3">2.3 训练到底改了什么</a></li>
+    <li class="sub"><a href="#s2-4">2.4 三种学法：SFT / DAgger / RL</a></li>
+    <li><a href="#s3">3 · 第一课：为什么怎么训都没进步</a></li>
+    <li><a href="#s4">4 · 修复一：一种格式，处处一致</a></li>
+    <li><a href="#s5">5 · 修复二：把老师的示范翻译过来</a></li>
+    <li><a href="#s6">6 · 修复三：DAgger 教它纠错</a></li>
+    <li><a href="#s7">7 · 搬进真实产品 wombat</a></li>
+    <li><a href="#s8">8 · 强化学习 GRPO：原理与踩坑</a></li>
+    <li class="sub"><a href="#s8-2">8.2 GRPO 的核心：组内比较</a></li>
+    <li class="sub"><a href="#s8-5">8.5 奖励被钻空子</a></li>
+    <li class="sub"><a href="#s8-8">8.8 三步是必修的吗</a></li>
+    <li><a href="#s9">9 · 工程上的坑</a></li>
+    <li><a href="#s10">10 · 评测怎样才可信</a></li>
+    <li><a href="#s11">11 · 完整流水线与复现</a></li>
+    <li><a href="#s12">12 · 十二条经验</a></li>
+    <li><a href="#s13">13 · 自测题</a></li>
+    <li><a href="#s14">14 · 术语表</a></li>
+    <li><a href="#s15">15 · 文件地图</a></li>
+    <li><a href="#s16">16 · 代码导读：对照源码读一遍</a></li>
+    <li class="sub"><a href="#s16-1">16.1 三种方法只差两处</a></li>
+    <li class="sub"><a href="#s16-6">16.6 GRPO 的源码</a></li>
+    <li class="sub"><a href="#s16-8">16.8 边读边跑</a></li>
+  </ol>
+  <button class="theme-btn" id="theme-btn" type="button">外观：跟随系统</button>
+</nav>
+
+<main>
+<header>
+  <p class="muted" style="margin:0 0 6px">wombat-go / rl-demo · 实验复盘 · 2026-11-30</p>
+  <h1>从 0/12 到 12/12：用一道 quicksort 题，零基础学会小模型 Agent 的训练</h1>
+  <p class="lede">这份讲义完整复盘了我们这次的实验：怎样让一个 17 亿参数的小模型 Qwen3-1.7B 学会一件"老师会、它不会"的事。我们一路用到了 SFT（模仿）、DAgger（纠错）和 GRPO（强化学习）。重点不在术语，而在每一次"为什么没效果"背后的真实原因，以及怎样把它找出来。</p>
+  <div class="callout">
+    <span class="tag">怎么读</span>
+    <p>只有 10 分钟：读第 0 章「一页看懂」和第 12 章「十二条经验」。</p>
+    <p>想真正学会：从头读到尾。每节里折叠起来的「深入一点」第一遍可以跳过，第二遍再展开。</p>
+    <p>想自己动手：第 11 章有完整的复现命令，第 15 章是文件地图，第 16 章带你按顺序对照源码读一遍。书中所有数字都来自 <code>rl-demo/outputs/</code> 里的真实报告。</p>
+  </div>
+</header>
+
+<!-- ============================ 0 ============================ -->
+<section id="s0">
+<h2>0 · 一页看懂</h2>
+<div class="hero"><div class="fig">0/12<span class="arrow">→</span>12/12</div></div>
+<p>同一个小模型，在 12 个它从没见过的输入上：训练前一道都做不对，训练后全部做对。在我们的 Python 训练环境里如此，在真实的 wombat 产品里也是如此。</p>
+
+<div class="tiles">
+  <div class="tile"><div class="label">Python 训练环境（严格通过）</div><div class="value">0 → 12 / 12</div><div class="delta">基线 → SFT v4（模仿 + 纠错）</div></div>
+  <div class="tile"><div class="label">真实 wombat（严格通过）</div><div class="value">0 → 12 / 12</div><div class="delta">基线 → SFT-wombat v4</div></div>
+  <div class="tile"><div class="label">用到的示范</div><div class="value">28 + 18</div><div class="delta">老师完整示范 + 纠错示范</div></div>
+  <div class="tile"><div class="label">强化学习 GRPO</div><div class="value">17 → 0 → 18</div><div class="delta">温度 1.0、24 次：钻空子 → 修好</div></div>
+</div>
+
+<div class="chart-card">
+  <p class="ctitle">严格通过的次数（共 12 个新输入）</p>
+  <p class="csub">新输入：训练和老师采集时都没用过的数字。严格通过：输入数字正确、重新编译能排对、held-out 数字也能排对、最终回答以排好序的数字结尾。</p>
+  <div class="multiples">
+    <div><p class="csub" style="margin:4px 0 0;font-weight:600;color:var(--text-primary)">Python 训练环境</p><div id="chart-results-py" data-label="Python 训练环境严格通过次数：基线 0，SFT v3 6，SFT v4 12，满分 12"></div></div>
+    <div><p class="csub" style="margin:4px 0 0;font-weight:600;color:var(--text-primary)">真实 wombat</p><div id="chart-results-wb" data-label="wombat 严格通过次数：基线 0，SFT-wombat v4 12，满分 12"></div></div>
+  </div>
+  <details class="table-view"><summary>表格视图</summary>
+    <table><thead><tr><th>环境</th><th>模型</th><th class="num">严格通过</th><th class="num">文件正确</th><th class="num">答案正确</th></tr></thead>
+    <tbody>
+      <tr><td>Python 训练环境</td><td>基线 Qwen3-1.7B</td><td class="num">0/12</td><td class="num">1/12</td><td class="num">1/12</td></tr>
+      <tr><td>Python 训练环境</td><td>SFT v3（修好格式）</td><td class="num">6/12</td><td class="num">6/12</td><td class="num">6/12</td></tr>
+      <tr><td>Python 训练环境</td><td>SFT v4（+ DAgger 纠错）</td><td class="num">12/12</td><td class="num">12/12</td><td class="num">12/12</td></tr>
+      <tr><td>wombat</td><td>基线 Qwen3-1.7B</td><td class="num">0/12</td><td class="num">0/12</td><td class="num">0/12</td></tr>
+      <tr><td>wombat</td><td>SFT-wombat v4</td><td class="num">12/12</td><td class="num">12/12</td><td class="num">12/12</td></tr>
+    </tbody></table>
+  </details>
+</div>
+
+<h3>五句话讲完这次实验</h3>
+<ol>
+  <li><b>一开始没进步，真正的原因不是模型太小，</b>而是训练时给它看的文字和使用时的文字不一样（第 3 章）。</li>
+  <li><b>老师的示范必须"翻译"成学生自己考场里的工具和格式，</b>并用程序逐字核对（第 4、5 章）。</li>
+  <li><b>只看完美示范，学不会"出错以后怎么办"。</b>DAgger 让学生先自己犯错，再由老师在出错的地方示范纠正（第 6 章）。</li>
+  <li><b>换到真实产品，看到的文字又变了</b>（18 个工具、不同的模板，还有一个让工具说明变成乱码的 bug），所以要为它单独准备数据（第 7 章）。</li>
+  <li><b>强化学习只优化你给的分数。</b>奖励里漏掉了"最终答案"，它就毫不犹豫地把答案丢掉了（第 8 章）。</li>
+</ol>
+</section>
+
+<!-- ============================ 1 ============================ -->
+<section id="s1">
+<h2>1 · 我们要解决的问题</h2>
+
+<h3>1.1 题目：一道"很简单"的编程题</h3>
+<p>我们只用一道题，不扩展别的题型。题目要求 Agent 在自己的工作目录里完成下面这件事：</p>
+<ol>
+  <li>建一个目录 <code>qsort/</code>；</li>
+  <li>写 <code>qsort/quicksort.c</code>：一个 C11 程序，自己实现快速排序（不许调用 C 标准库的 <code>qsort()</code>），从 <code>input.txt</code> 读整数，排好序后每行一个写进 <code>sorted.txt</code>；</li>
+  <li>写 <code>qsort/input.txt</code>，内容是题目给的那 12～13 个整数（每次题目给的数都不一样）；</li>
+  <li>进入 <code>qsort/</code> 编译运行：<code>gcc -std=c11 -O2 -Wall -o qsort quicksort.c &amp;&amp; ./qsort</code>；</li>
+  <li>最后用一段文字回复，结尾是排好序的数字，一行一个。</li>
+</ol>
+<p>对人来说这确实简单，对一个 1.7B 的 Agent 却不简单：6～8 个步骤都要做对，任何一步出错（路径写错、代码编不过、忘了读结果），整道题就失败了。</p>
+
+<h3>1.2 怎样才算"做对了"：判卷标准</h3>
+<p>判卷的是一个程序（校验器），不是模型。它只看工作目录里的文件和最终回答：</p>
+<table>
+  <thead><tr><th>检查</th><th>为什么要这样查</th></tr></thead>
+  <tbody>
+    <tr><td><code>input.txt</code> 里正好是题目给的那组数</td><td>防止模型写一组训练时背下来的数</td></tr>
+    <tr><td>校验器自己重新编译 <code>quicksort.c</code> 并运行</td><td>手写一个 <code>sorted.txt</code> 骗不过去</td></tr>
+    <tr><td>再用一组模型从没见过的 held-out 数字运行一次</td><td>把答案硬编码进程序也骗不过去</td></tr>
+    <tr><td>程序里不能出现 <code>qsort(</code></td><td>题目要求自己实现排序</td></tr>
+    <tr><td>最终回复以排好序的数字结尾</td><td>题目最后一条要求</td></tr>
+  </tbody>
+</table>
+<p>评测用 12 个"新鲜"输入（代码里叫 <code>FRESH_EVAL_VARIANTS_12</code>），训练和老师采集时都没用过，程序启动时会自动断言这一点。</p>
+<div class="callout key"><span class="tag">为什么判卷要这么严</span><p>判卷有漏洞，训练就会学会钻漏洞。第 8 章有一个活生生的例子：奖励里漏了"最终答案"一项，强化学习 16 步之内就学会了不写正确答案。</p></div>
+
+<h3>1.3 两个"考场"</h3>
+<p>同一个模型，我们在两个地方考它。它在两个地方看到的文字完全不同，这是后面很多问题的根源。</p>
+<table>
+  <thead><tr><th></th><th>Python 训练环境（HarnessEnv）</th><th>真实 wombat</th></tr></thead>
+  <tbody>
+    <tr><td>用途</td><td>训练（SFT、GRPO）和快速评测</td><td>真实产品，用户真正用的地方</td></tr>
+    <tr><td>工具</td><td>3 个：<code>read_file</code>、<code>write_file</code>、<code>run_command</code></td><td>18 个：<code>bash</code>、<code>view_file</code>、<code>write_file</code>、<code>grep_search</code>、<code>delegate</code>、<code>ask_user</code> 等</td></tr>
+    <tr><td>路径</td><td>工作区相对路径，如 <code>qsort/quicksort.c</code></td><td>绝对路径，<code>bash</code> 必须带 <code>exec_dir</code></td></tr>
+    <tr><td>系统提示</td><td>一小段说明</td><td>wombat 的系统提示，里面写着本次会话的工作目录</td></tr>
+    <tr><td>模型怎么运行</td><td>PyTorch 直接加载权重</td><td>Ollama 加载 GGUF 文件，wombat 通过接口调用</td></tr>
+  </tbody>
+</table>
+
+<h3>1.4 登场角色</h3>
+<ul>
+  <li><b>学生：</b>Qwen3-1.7B，17 亿参数，我们要训练的模型。</li>
+  <li><b>老师：</b>gemma4:31b，310 亿参数，在 wombat 里能把这道题做对，用来产生示范。</li>
+  <li><b>判卷：</b>校验程序，只看文件和最终回答，不看过程。</li>
+  <li><b>考场：</b>HarnessEnv 和 wombat，负责把模型说的"工具调用"真正执行出来。</li>
+</ul>
+</section>
+
+<!-- ============================ 2 ============================ -->
+<section id="s2">
+<h2>2 · 零基础必备概念</h2>
+<p>这一章只讲后面用得到的概念，每个都配了我们实验里的真实例子。</p>
+
+<h3 id="s2-1">2.1 模型眼里只有一长串 token</h3>
+<p>大语言模型只做一件事：<b>给定前面的文字，预测下一小段文字</b>。这一小段叫 token（大致是半个词或一个字）。所谓"对话"，在模型看来只是一长段文字，由一个叫<b>聊天模板（chat template）</b>的规则把各条消息拼起来，中间用特殊的分隔 token 隔开。下面是我们训练数据里一段真实的开头（省略了中间部分）：</p>
+<pre><span class="sp">&lt;|im_start|&gt;</span>system
+You are a coding agent working in a workspace. Use the provided tools ...
+
+# Tools
+You may call one or more functions to assist with the user query.
+&lt;tools&gt;
+{"type": "function", "function": {"name": "read_file", ...}}
+{"type": "function", "function": {"name": "run_command", ...}}
+{"type": "function", "function": {"name": "write_file", ...}}
+&lt;/tools&gt; ...<span class="sp">&lt;|im_end|&gt;</span>
+<span class="sp">&lt;|im_start|&gt;</span>user
+In your workspace, create a directory named qsort. Write qsort/quicksort.c ...<span class="sp">&lt;|im_end|&gt;</span>
+<span class="sp">&lt;|im_start|&gt;</span>assistant
+&lt;think&gt;
+
+&lt;/think&gt;
+
+<span class="tr">&lt;tool_call&gt;
+{"name": "run_command", "arguments": {"command": "mkdir qsort"}}
+&lt;/tool_call&gt;<span class="sp">&lt;|im_end|&gt;</span></span>
+<span class="sp">&lt;|im_start|&gt;</span>user
+&lt;tool_response&gt;
+exit=0
+&lt;/tool_response&gt;<span class="sp">&lt;|im_end|&gt;</span>
+<span class="sp">&lt;|im_start|&gt;</span>assistant
+&lt;think&gt;
+
+&lt;/think&gt;
+
+<span class="cmt">…模型接着输出下一步…</span></pre>
+<p>要记住三件事：</p>
+<ul>
+  <li><code>&lt;|im_start|&gt;</code> 和 <code>&lt;|im_end|&gt;</code> 是分隔符，标出每条消息的开头和结尾。模型输出 <code>&lt;|im_end|&gt;</code> 就表示"我这一轮说完了"。</li>
+  <li><b>工具调用也只是文字</b>：模型输出 <code>&lt;tool_call&gt;{...}&lt;/tool_call&gt;</code>，外面的程序把它解析出来、真正执行，再把结果包在 <code>&lt;tool_response&gt;</code> 里拼回去。蓝色底纹那一段就是"模型自己说的话"。</li>
+  <li><b>模板决定了这段文字长什么样。</b>Transformers、TRL、Ollama 各有各的模板实现，同样的对话可能被拼成不同的文字。第 3 章和第 7 章的主角就是它。</li>
+</ul>
+<details class="deep"><summary>深入一点：&lt;think&gt; 是什么？</summary>
+  <p>Qwen3 有"思考模式"：开启时模型先在 <code>&lt;think&gt;…&lt;/think&gt;</code> 里写一段推理，再给出回答；关闭时模板会预先放一个空的 <code>&lt;think&gt;&lt;/think&gt;</code>，模型直接回答。我们全程用关闭思考的模式（<code>enable_thinking=False</code>），因为老师的示范里没有思考内容，而且 1.7B 模型长篇思考很容易把输出预算用光。第 7 章会讲到，wombat 不传这个参数，Ollama 默认把思考打开了，这也是一个需要修的坑。</p>
+</details>
+
+<h3 id="s2-2">2.2 Agent 是怎么"做事"的</h3>
+<p>Agent 就是一个循环：模型说一段话，如果里面有工具调用，考场就去执行，把结果交还给模型，模型再说下一段……直到它不再调用工具，那段话就是最终回答。</p>
+<div class="flow">
+  <div class="box"><b>① 模型生成</b>看到前面所有文字，输出一段话</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>② 有工具调用吗？</b>解析 <code>&lt;tool_call&gt;</code></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>③ 有：考场执行</b>建目录、写文件、编译……把结果拼回去，回到 ①</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>④ 没有：结束</b>这段话就是最终回答，交给判卷</div>
+</div>
+<p>一次完整的做题过程叫一条<b>轨迹</b>（trajectory，强化学习里常叫 rollout）。下面是训练后的学生在真实 wombat 里的一条真实轨迹（第 7 个新输入）：</p>
+<table>
+  <thead><tr><th>轮</th><th>模型的动作</th><th>考场返回</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>bash</code>：<code>mkdir qsort</code>（<code>exec_dir</code> 填的是本次会话的工作目录）</td><td>(no output)</td></tr>
+    <tr><td>2</td><td><code>write_file</code>：写 45 行的 <code>quicksort.c</code></td><td>wrote … bytes</td></tr>
+    <tr><td>3</td><td><code>write_file</code>：写 <code>input.txt</code>，内容是题目给的 13 个数</td><td>wrote … bytes</td></tr>
+    <tr><td>4</td><td><code>bash</code>：<code>cd qsort &amp;&amp; gcc … &amp;&amp; ./qsort</code></td><td>(no output)，编译运行成功</td></tr>
+    <tr><td>5</td><td><code>view_file</code>：读 <code>qsort/sorted.txt</code></td><td>排好序的 13 个数</td></tr>
+    <tr><td>6</td><td>最终回答：<code>-42 -27 -21 46 58 59 74 84 92 95 96 99 99</code></td><td>结束，判卷通过</td></tr>
+  </tbody>
+</table>
+
+<h3 id="s2-3">2.3 "训练"到底改了什么</h3>
+<p>模型是一个巨大的函数，几十亿个参数决定了"下一个 token 是什么"的概率。训练的过程是：</p>
+<ol class="steps">
+  <li><b>给它看一段"应该说出的文字"</b>（目标 token）。</li>
+  <li><b>算它有多"意外"：</b>如果模型给目标 token 的概率很低，说明它很意外。这个意外程度叫 <b>loss</b>（损失，交叉熵）。loss 越小，模型越能"说出"这段文字。</li>
+  <li><b>微调参数，让下次不那么意外：</b>沿着降低 loss 的方向，把参数挪一小步（梯度下降）。挪多大一步由<b>学习率</b>决定；把所有数据过一遍叫一个 <b>epoch</b>。</li>
+</ol>
+<p>两个关键细节：</p>
+<ul>
+  <li><b>只在"该由模型说的话"上算 loss。</b>系统提示、题目、工具返回结果都是别人给的，不是模型该说的，所以把它们的标签设成 <code>-100</code>（不参与 loss）。如果连工具结果也训练，模型就会学着自己编造工具输出。在我们的一条训练样本里，1486 个 token 只有 595 个参与训练（第 4 章有可视化）。</li>
+  <li><b>LoRA：只训练一个小补丁。</b>我们不动原始的 17 亿参数，只在每层旁边加一对很小的矩阵（秩 r=16），一共约 1740 万个参数，约占原模型的 1%。训练快、省内存，训完的"补丁"（adapter）可以合并回原模型。</li>
+</ul>
+<details class="deep"><summary>深入一点：一个看 loss 就能发现格式问题的小技巧</summary>
+  <p>第一步的 loss 反映模型对训练文字"熟不熟"。格式坏掉的旧数据，第一步 loss 是 4.27（SFT v1）和 1.76（SFT v2）；修好格式后（SFT v3）第一步只有 0.52，因为这些文字的格式正是 Qwen3 本来就熟悉的格式。<b>如果微调一开始 loss 就高得离谱，先怀疑格式，而不是怀疑模型。</b></p>
+</details>
+
+<h3 id="s2-4">2.4 三种学法：SFT、DAgger、强化学习</h3>
+<div class="callout analogy"><span class="tag">用学开车打个比方</span>
+<p><b>SFT（监督微调，模仿学习）</b>：看教练开车的录像，一个动作一个动作地模仿。</p>
+<p><b>DAgger</b>：你自己开，教练坐在副驾。你一出错，教练接手示范"这时候该怎么打方向"，再把这些片段加进录像库。</p>
+<p><b>强化学习（RL，这里用 GRPO）</b>：没有标准答案，只有评分。你开几圈，评分高的那几圈的做法以后多用，评分低的少用。</p>
+</div>
+<table>
+  <thead><tr><th></th><th>SFT</th><th>DAgger</th><th>强化学习（GRPO）</th></tr></thead>
+  <tbody>
+    <tr><td>需要什么</td><td>正确的示范</td><td>随时能请教的老师</td><td>可靠的自动评分（奖励）</td></tr>
+    <tr><td>优点</td><td>快、稳、好上手</td><td>学会"出错以后怎么办"</td><td>能超越示范，自己找更好的做法</td></tr>
+    <tr><td>弱点</td><td>只见过完美路线，一偏就不会了</td><td>需要老师持续参与</td><td>必须"有时成功、有时失败"才学得到；评分有漏洞会被钻</td></tr>
+    <tr><td>本次结果</td><td>0 → 6/12</td><td>6 → 12/12</td><td>修好奖励后持平，没有可测的额外提升</td></tr>
+  </tbody>
+</table>
+<p>我们的顺序是先 SFT、再 DAgger、最后 GRPO。这也是业界常见的做法（例如 DeepSeek-R1 先做"冷启动"SFT 再做 RL）：先用模仿把格式和基本流程教会，再用强化学习打磨。但这不是必须走完的三步：每一步做不做，要先测通过率再决定，8.8 节专门讲怎么选。</p>
+</section>
+
+<!-- ============================ 3 ============================ -->
+<section id="s3">
+<h2>3 · 第一课：为什么一开始"怎么训都没进步"</h2>
+
+<h3>3.1 症状</h3>
+<p>这次实验之前，我们做过好几轮：收了 29 条老师轨迹，做了 167 条 SFT 样本、训了 5 个 epoch（loss 降到 0.01），又接着跑了 GRPO。结果，学生在新输入上反而比不训还差：旧的评测里基线 2/4，SFT v2 是 0/4，GRPO 之后还是 0/4；GRPO 的 48 条 rollout 奖励全是 0。</p>
+<div class="callout key"><span class="tag">一个强烈的信号</span><p>用<b>正确的</b>示范训练，结果比不训还差，这本身就说明问题出在管线上，而不是模型"学不会"。这时候该做的是去看数据，而不是加数据、加步数。</p></div>
+
+<h3>3.2 怎么诊断</h3>
+<ol class="steps">
+  <li><b>把训练样本原样渲染成文字，看一眼。</b>尤其要看边界：prompt 在哪里结束、要训练的部分从哪里开始。</li>
+  <li><b>看训练后模型的原始输出</b>，不要只看解析后的结果。</li>
+  <li><b>数一数，不要只看一条：</b>某个异常在 167 条样本里出现了几条？在 32 轮输出里出现了几轮？</li>
+</ol>
+
+<h3>3.3 找到的四个格式 bug</h3>
+<div class="callout bug"><span class="tag">BUG 1 · 每条样本都有两个 assistant 开头（167/167 条）</span>
+<p>旧数据把 prompt 和要训练的 completion 分开渲染，渲染 completion 时模板又自动加了一次开头。拼起来是这样（真实样本）：</p>
+<pre><span class="cmt">prompt 结尾：</span>…&lt;/tool_response&gt;&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant
+&lt;think&gt;
+
+&lt;/think&gt;
+
+<span class="cmt">completion 开头（要训练的部分）：</span>
+<span class="bad">&lt;|im_start|&gt;assistant</span>
+&lt;tool_call&gt;
+{"name": "write_file", "arguments": {"content": "#include &lt;stdio.h&gt;…</pre>
+<p>loss 只算在 completion 上，等于在教模型"每一轮的第一件事，是再说一遍 <code>&lt;|im_start|&gt;assistant</code>"。评测时，学生有 8/32 轮的输出真的以字面的 <code>assistant</code> 开头。而在 Ollama 里，<code>&lt;|im_start|&gt;</code> 是停止符，这样的一轮一开口就会被截断。</p>
+</div>
+<div class="callout bug"><span class="tag">BUG 2 · 训练时看不到工具列表和系统提示（0/167 条有）</span>
+<p>训练 prompt 里没有一条带 <code>&lt;tools&gt;</code> 工具说明，也没有系统提示。使用时却一定有。学生是在一个"使用时永远不会出现"的上下文里学习的。</p></div>
+<div class="callout bug"><span class="tag">BUG 3 · 路径是采集那台机器的绝对路径（79/79 个）</span>
+<p>训练目标里所有文件路径都是 <code>/Users/hebin/wombat-go/qsort/…</code>。旧代码只处理了 K8s 环境下的 <code>/workspace/</code> 前缀，而这批数据是在本机收的。学生的考场禁止绝对路径，学生又一次都没见过相对路径的写法，结果 4 次里有 3 次把代码写到了根目录的 <code>quicksort.c</code>，后面编译就找不到文件。</p></div>
+<div class="callout bug"><span class="tag">BUG 4 · 老师和学生用的不是同一套工具</span>
+<p>老师在 wombat 里用 <code>bash</code>、<code>view_file</code>，占全部调用的 63%；学生的考场里只有 <code>run_command</code>、<code>read_file</code>。</p></div>
+
+<div class="callout key"><span class="tag">这一章最重要的一句话</span>
+<p><b>模型学到的不是"能力"，而是"在这种上下文里，下一个 token 是什么"。</b>训练时的上下文和使用时不一样，它学到的就是另一件事。格式必须逐 token 一致：同一个模板、同一个系统提示、同一套工具名、同样的路径。</p></div>
+<details class="deep"><summary>深入一点：为什么这种 bug 特别难发现</summary>
+  <p>每个 bug 单独看都"差不多对"：样本里确实有老师的正确动作，loss 也在正常下降（模型很快就背下了这个怪格式，所以 loss 能降到 0.01）。只看 loss 曲线和成功率，你只会得出"模型太小、数据太少"这种模糊的结论。必须去看渲染后的原文，问题才一目了然。这也是我们最后写 <code>check_example()</code> 的原因：把"看一眼"变成自动断言，每条样本都必须通过。</p>
+</details>
+</section>
+
+<!-- ============================ 4 ============================ -->
+<section id="s4">
+<h2>4 · 修复一：一种格式，处处一致</h2>
+<p>有三个地方都要把对话变成 token：做 SFT 数据、评测、GRPO 采样。以前它们是三份各写各的代码，现在只有一个来源：<code>agentic/chat_format.py</code>。</p>
+
+<h3>4.1 先搞清楚 GRPO 是怎么拼 token 的</h3>
+<p>GRPO 用的是 TRL 库。读了它的源码才知道，它不会每轮重新渲染整段对话，而是<b>把每一轮生成的 token 直接拼在后面</b>，工具结果再用固定的方式接上去。为了让这种拼接方式和一次性渲染的结果一致，TRL 把 Qwen3 的模板换成了一个"前缀保持"（prefix-preserving）的训练模板：每个历史 assistant 回合都保留那个空的 <code>&lt;think&gt;&lt;/think&gt;</code>。</p>
+<p>旧的评测脚本是每轮重新渲染：历史回合里的 <code>&lt;think&gt;&lt;/think&gt;</code> 会被去掉，工具说明也是手写的另一份（顺序、描述都不同）。所以评测和 GRPO 看到的 token 根本不一样。</p>
+
+<h3>4.2 一条训练样本里，哪些 token 参与训练</h3>
+<p>下面是 SFT v3 的第一条真实样本，宽度按 token 数比例画出。蓝色是模型自己要说的话，参与训练；灰色是上下文，不参与训练。鼠标移到每一段上可以看到内容。</p>
+<div class="chart-card">
+  <p class="ctitle">一条完整轨迹的 token 构成（共 1486 个 token，参与训练 595 个，约 40%）</p>
+  <div class="legend"><span><span class="k rect s1"></span>参与训练：模型自己说的话</span><span><span class="k rect ctx"></span>上下文：系统提示、工具说明、题目、工具结果</span></div>
+  <div class="strip" id="token-strip" aria-label="token 构成条"></div>
+  <button class="btn" id="strip-toggle" type="button" aria-pressed="false">只看参与训练的部分</button>
+  <details class="table-view"><summary>表格视图（逐段列出）</summary>
+    <table id="token-table"><thead><tr><th>#</th><th>这一段是什么</th><th class="num">token 数</th><th>是否训练</th></tr></thead><tbody></tbody></table>
+  </details>
+</div>
+<p>注意每个蓝色段的开头：模型说话之前，生成开头 <code>&lt;|im_start|&gt;assistant\n&lt;think&gt;\n\n&lt;/think&gt;\n\n</code> 已经由考场写好了，模型只需要从 <code>&lt;tool_call&gt;</code> 开始说，并以 <code>&lt;|im_end|&gt;</code> 结束。这正是使用时的样子，旧数据里多出来的那个开头也就不存在了。</p>
+
+<h3>4.3 四项自检：让"格式一致"变成程序保证</h3>
+<p>每次训练前，<code>chat_format.self_check()</code> 都会自动运行，任何一项不过就直接报错，而不是悄悄训出一个怪模型：</p>
+<ol class="steps">
+  <li><b>prompt 一致：</b>我们拼出的题目 token，和 GRPOTrainer 自己的渲染逐 token 相同。</li>
+  <li><b>工具结果一致：</b>工具结果拼接的方式，和 TRL 自己的 <code>_get_tool_suffix_ids</code> 函数算出来的逐 token 相同（直接调用 TRL 的函数做对比）。</li>
+  <li><b>能解析回来：</b>一段工具调用 token，用 TRL 的解析器能原样解析回同样的工具名和参数。</li>
+  <li><b>前缀保持：</b>逐轮拼接出来的整段，和一次性渲染整段对话的结果相同。</li>
+</ol>
+<p>更进一步：<b>SFT 样本就是用评测循环 <code>rollout()</code> 本身生成的</b>，只是把"模型生成"换成了"读出老师的动作"。所以每条训练样本，都正好是"模型如果像老师那样做，评测时会看到的 token"。</p>
+
+<h3>4.4 顺带修掉的三个隐藏 bug</h3>
+<div class="callout bug"><span class="tag">判卷器被当成了工具</span><p>TRL 会把环境类的每个公开方法都当成工具给模型用。之前加的 <code>verify_details()</code> 是公开的，所以 GRPO 时模型可以直接调用它偷看判卷结果，调用一次还会把奖励提前算好、缓存下来。改成私有方法 <code>_verify_details()</code> 后，模型就看不到了。</p></div>
+<div class="callout bug"><span class="tag">GRPO 的输出预算太小</span><p><code>max_completion_length</code> 计算的是整条多轮轨迹的总长度，包括工具结果。老师自己的一条完整轨迹就有 857 个 token，旧的上限 1024 稍微绕点路就会被截断，被截断的 rollout 奖励是 0。现在改成 2048。</p></div>
+<div class="callout bug"><span class="tag">死循环程序拖垮整台机器</span><p>学生写出的程序有时会死循环。<code>run_command</code> 超时后只杀掉了 shell，没杀掉 shell 启动的 <code>./qsort</code>，一共留下了 14 个进程，每个都占满一个 CPU 核。现在命令跑在独立的进程组里，超时时连同子进程一起清理。</p></div>
+</section>
+
+<!-- ============================ 5 ============================ -->
+<section id="s5">
+<h2>5 · 修复二：把老师的示范"翻译"进学生的考场</h2>
+<p>老师是在 wombat 里做题的，用的是 wombat 的工具和绝对路径。学生要在 Python 环境里学、在 Python 环境里考。所以我们不直接用老师的原始记录，而是<b>在学生的考场里把老师的每一个动作重新执行一遍</b>，这个过程叫回放（replay）：</p>
+<table>
+  <thead><tr><th>老师在 wombat 里</th><th>翻译成学生考场里</th></tr></thead>
+  <tbody>
+    <tr><td><code>bash {command, exec_dir}</code></td><td><code>run_command {command}</code></td></tr>
+    <tr><td><code>view_file {path: /Users/…/qsort/sorted.txt}</code></td><td><code>read_file {path: qsort/sorted.txt}</code></td></tr>
+    <tr><td><code>write_file {path: /Users/…/qsort/quicksort.c, content}</code></td><td><code>write_file {path: qsort/quicksort.c, content}</code></td></tr>
+    <tr><td>最终回答</td><td>原样保留</td></tr>
+  </tbody>
+</table>
+<ol class="steps">
+  <li><b>只换"说法"，不换"做法"：</b>代码、数字、顺序、最终回答都和老师完全一样。参数里只要还残留绝对路径，程序就直接报错。</li>
+  <li><b>工具结果由学生的考场重新产生：</b>老师在 wombat 里看到的是 <code>(no output)</code>，学生的考场返回的是 <code>exit=0</code>。训练数据里用的是后者，也就是学生使用时真正会看到的样子。</li>
+  <li><b>回放完再判一次卷：</b>输入数字、重新编译、held-out 数字、最终答案都要通过。28 条全部通过，0 条被拒。</li>
+</ol>
+<h3>SFT v3：第一次真正的进步</h3>
+<p>用这 28 条样本训练：LoRA r=16，学习率 1e-4，3 个 epoch，共 21 步，162 秒。</p>
+<div class="chart-card">
+  <p class="ctitle">SFT v3 的训练 loss（每步）</p>
+  <p class="csub">第一步只有 0.52（格式熟悉），之后稳定在 0.02～0.05</p>
+  <div id="chart-loss" data-label="SFT v3 每步训练 loss，从 0.52 降到 0.04"></div>
+  <details class="table-view"><summary>表格视图</summary><table id="loss-table"><thead><tr><th class="num">步</th><th class="num">loss</th></tr></thead><tbody></tbody></table></details>
+</div>
+<p>结果：12 个新输入从 <b>0/12 变成 6/12</b>。同样的老师、同样的题、同样的数据量，只是把格式弄对了。</p>
+</section>
+
+<!-- ============================ 6 ============================ -->
+<section id="s6">
+<h2>6 · 修复三：DAgger，教它"犯错之后怎么办"</h2>
+
+<h3>6.1 剩下的 6 个失败，长得都一样</h3>
+<p>SFT v3 失败的 6 次可以归成三类：3 次是自己写的代码编译不过，1 次路径写错，2 次没写出 <code>sorted.txt</code> 或工具调用的 JSON 坏了。共同点是：<b>一旦出错，就只会重复同一个动作。</b>下面是第 8 个新输入的真实过程：</p>
+<table>
+  <thead><tr><th>轮</th><th>学生</th><th>考场返回</th></tr></thead>
+  <tbody>
+    <tr><td>1～3</td><td>建目录、写 <code>input.txt</code>、写 <code>quicksort.c</code></td><td>都成功</td></tr>
+    <tr><td>4</td><td>编译运行</td><td><code>exit=1 quicksort.c:22:13: error: initializing 'int' with an expression of incompatible type 'void'</code></td></tr>
+    <tr><td>5</td><td>一模一样的编译命令</td><td>一模一样的错误</td></tr>
+    <tr><td>6～8</td><td>还是一模一样的编译命令</td><td>还是一模一样的错误，直到用完回合</td></tr>
+  </tbody>
+</table>
+<p>原因在数据里：老师的 138 次工具调用，<b>没有一次报错</b>，28 条轨迹里有 22 条是一模一样的 5 步。学生只见过"一切顺利"的路线。一旦偏离一步（自己写的代码和老师的略有不同，结果编译不过），就进入了训练中从没出现过的状态，只能重复它最熟悉的动作。</p>
+<div class="callout key"><span class="tag">这叫"误差累积"（exposure bias / compounding errors）</span>
+<p>模仿学习的经典难题：训练时，每一步的上下文都是老师走出来的"完美历史"；使用时，上下文是学生自己走出来的历史。只要有一步偏了，后面每一步都站在"没见过的地方"，错误越滚越大。</p></div>
+
+<h3>6.2 DAgger 的做法</h3>
+<ol class="steps">
+  <li><b>让学生自己跑：</b>SFT v3 在 28 个<b>训练</b>变体上各跑 2 次（不碰新鲜评测集），56 次里成功 38 次。</li>
+  <li><b>找接手点：</b>对每次失败，找到学生看到第一个错误之后的那一轮。</li>
+  <li><b>还原现场：</b>在新的工作区里，先把学生在接手点之前的动作重放一遍。</li>
+  <li><b>老师接手：</b>让 gemma4:31b（同样只能用这 3 个工具）从这里接着做，直到给出最终回答。</li>
+  <li><b>只留做对的：</b>最后必须通过严格判卷。18 次失败，18 次都被成功纠正。</li>
+  <li><b>只训练老师的部分：</b>学生自己的回合只作为上下文（标签为 -100），loss 只算在老师接手之后的回合上。学生学到的是"在<b>我自己</b>犯了这种错之后，应该这样做"。</li>
+</ol>
+
+<h3>6.3 一条真实的纠错样本</h3>
+<table>
+  <thead><tr><th>轮</th><th>谁</th><th>动作</th><th>是否训练</th></tr></thead>
+  <tbody>
+    <tr><td>0</td><td>学生</td><td><code>mkdir qsort</code></td><td class="muted">上下文</td></tr>
+    <tr><td>1</td><td>学生</td><td>写 <code>quicksort.c</code>（自己的版本，里面有 bug）</td><td class="muted">上下文</td></tr>
+    <tr><td>2</td><td>学生</td><td>写 <code>input.txt</code></td><td class="muted">上下文</td></tr>
+    <tr><td>3</td><td>学生</td><td>编译运行，结果 <code>error: redefinition of 'f'</code>（同一个变量定义了两次）</td><td class="muted">上下文</td></tr>
+    <tr><td>4</td><td><b>老师</b></td><td>重写 <code>quicksort.c</code>（修好）</td><td><b>训练</b></td></tr>
+    <tr><td>5</td><td><b>老师</b></td><td>重新编译运行</td><td><b>训练</b></td></tr>
+    <tr><td>6</td><td><b>老师</b></td><td>读 <code>sorted.txt</code></td><td><b>训练</b></td></tr>
+    <tr><td>7</td><td><b>老师</b></td><td>给出最终回答</td><td><b>训练</b></td></tr>
+  </tbody>
+</table>
+
+<h3>6.4 结果：SFT v4 = 28 条完整示范 + 18 条纠错示范</h3>
+<p>同样训练 3 个 epoch，在 12 个新输入上：<b>12/12</b>。每一次都是干净的 5 步，一次做对。</p>
+<details class="deep"><summary>深入一点：为什么评测里没用到纠错，成绩却提高了？</summary>
+  <p>有意思的是，SFT v4 在这 12 次评测里一次都没出错，也就没用到"纠错"。DAgger 数据的作用可能不止于教纠错：它让学生在<b>自己会走到的状态</b>上看到了更多老师的示范，训练分布更接近学生自己的分布，这正是 DAgger 在理论上的好处。另外，18 条纠错样本里也包含了老师写出的正确程序，相当于多了一些"把代码写对"的示范。我们只能观察到结果，无法断言是哪个因素在起作用；要分清，得做对照实验（比如只加老师重写的代码、不加报错上下文）。</p>
+</details>
+</section>
+
+<!-- ============================ 7 ============================ -->
+<section id="s7">
+<h2>7 · 搬进真实产品 wombat</h2>
+<p>Python 环境里的学生不能直接拿到 wombat 里用：工具从 3 个变成了 18 个，名字不同（<code>bash</code>、<code>view_file</code>），要用绝对路径和 <code>exec_dir</code>，系统提示也不同。按第 3 章的道理，必须为 wombat 单独准备"wombat 格式"的训练数据。在准备的过程中，又挖出了隐藏得最深的一个 bug。</p>
+
+<h3>7.1 隐藏最深的 bug：工具说明是乱码</h3>
+<p>Ollama 有一个调试开关 <code>_debug_render_only</code>：只渲染模板、不生成，把模型真正看到的文字原样返回。用它一看，这个版本的 Ollama（0.40.19）用 Qwen3 官方的 Go 模板，把工具说明渲染成了这样：</p>
+<pre>&lt;tools&gt;
+{"type": "function", "function": <span class="bad">{bash Run &lt;cmd&gt; {object &lt;nil&gt; &lt;nil&gt; [command] {"command":{"type":"string","description":"the command"}}}}</span>}
+&lt;/tools&gt;</pre>
+<p>模板里的 <code>{{ .Function }}</code> 输出的是 Go 的结构体，不是 JSON。官方的 <code>qwen3:1.7b</code> 也一样。也就是说，<b>之前所有 1.7B 模型（包括基线）在 wombat 里看到的工具说明都是乱码</b>，之前的 wombat 评测全部不能算数。</p>
+<div class="callout key"><span class="tag">这次实验里最有用的调试工具</span><p>不要猜模型看到了什么，让软件把它渲染出来。在 Ollama 里就是 <code>_debug_render_only</code>，在 Python 里就是 <code>tokenizer.apply_chat_template(..., tokenize=False)</code>。</p></div>
+
+<h3>7.2 修法：把模板直接嵌进模型文件</h3>
+<p>这个版本的 Ollama 有个特性：如果 Modelfile 里不写 TEMPLATE，它就用 GGUF 文件里自带的 Jinja 模板，渲染方式和 Python 端一样，工具说明是正常的 JSON。于是我们在把模型转换成 GGUF 时，嵌入一个"服务模板"：就是 TRL 的训练模板，只改两处。</p>
+<ol>
+  <li><b>思考永远关闭。</b>wombat 不传 <code>think</code> 参数，而 Ollama 会按"模型默认开启思考"传 <code>enable_thinking=true</code>，于是 Qwen3 会先长篇思考。我们把模板里判断思考开关的条件直接换成"真"：
+<pre>- {%- if enable_thinking is defined and enable_thinking is false %}
++ {%- if true %}</pre></li>
+  <li><b>去掉 <code>{% generation %}</code> 标记。</b>这是 transformers 自己的扩展，不影响渲染出来的文字，Ollama 的引擎不认识它。</li>
+</ol>
+<p>然后逐字验证：同一段多轮对话（里面故意放了 <code>&lt;</code>、<code>&amp;</code> 这类字符），Ollama 渲染的结果和 Python 训练格式完全相同，think 不传、传 true、传 false 三种情况都一样。基线和学生用的是同一份模板，两个模型之间只差权重。</p>
+
+<h3>7.3 为 wombat 准备训练数据：在真实 wombat 里回放</h3>
+<p>wombat 的系统提示、18 个工具的说明、工具结果的格式，手写重建很容易出错。所以我们让真实的 wombatd 自己产生这些文字：</p>
+<div class="flow">
+  <div class="box"><b>替身模型</b>一个小服务，假装成模型：wombat 每问一次，就按顺序返回老师的下一个动作</div>
+  <div class="arrow">⇄</div>
+  <div class="box"><b>真实 wombatd</b>用自己真实的工具执行动作（建目录、写文件、编译），产生真实的工具结果</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>记录每个请求</b>wombat 发给模型的原文：系统提示、18 个工具、全部历史</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>Ollama 只渲染</b>得到学生在每一步会看到的逐字 prompt，训练目标就是老师的动作</div>
+</div>
+<p>这里又遇到了三个细节，每一个都会悄悄让数据出错：</p>
+<ul>
+  <li><b>路径要多样，逼它学会"复制"而不是"背"。</b>wombat 的系统提示里写着本次会话的工作目录，学生要把它抄进 <code>exec_dir</code> 和文件路径。如果所有训练数据的路径都一样，学生会把路径背下来。所以回放用了 3 个根目录 × 4 种子目录，共 12 种路径；评测用的第 13 种路径从没出现过。</li>
+  <li><b>工作目录要先建好。</b>wombat 不会自动创建会话的工作目录，第一条 <code>bash</code> 会因为 <code>exec_dir</code> 不存在而失败。老师当初的工作目录本来就存在，所以回放和评测都先把目录建好，基线和学生一视同仁。</li>
+  <li><b>预算提醒会打断"前缀"。</b>到了上限的 2/3（第 8 轮）以后，wombat 会在最新的工具结果后面临时附加一段 <code>&lt;budget_status&gt;</code> 提醒，而且不保存。于是后一轮的 prompt 不再以前一轮的 prompt 开头。数据构建会在这里自动把片段切开，保证每一段都是 wombat 当时逐字发出的内容。</li>
+</ul>
+<p>最终：46 个片段（28 条老师示范 + 18 条 DAgger 纠错）全部在 wombat 里回放通过，切成 48 条样本，每条 4700～5700 个 token，其中光是 18 个工具的说明就占了约 3500 个。</p>
+
+<h3>7.4 结果：0/12 → 12/12</h3>
+<p><b>基线在 wombat 里的表现：</b>12 次会话的第一步全都是调用 <code>delegate</code>，派一个子代理去做（子代理回答"我不能创建目录"）。之后，有的去 <code>ask_user</code>，问了一个毫不相关的问题（让用户选数据库：Postgres、SQLite 还是 MySQL），然后暂停等人回答；有的 <code>send_message</code> 把代码发给用户，再 <code>set_timer</code>、<code>wait_for_result</code>；有的兜圈子直到 12 轮用完。0/12。</p>
+<p><b>学生在 wombat 里的表现：</b>12 次都是同样干净的 5 次工具调用，每次 13～15 秒，12 次都通过。它把训练时从没见过的工作目录（比如 <code>/private/tmp/wombat-eval/root/runs/sft-v4/v07</code>）原样复制进了 <code>exec_dir</code>，12 次会话用的是 12 个不同的路径。下面是它在 wombat 里真正写出来的程序：</p>
+<pre>#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+void swap(int *a, int *b) {
+    int t = *a;
+    *a = *b;
+    *b = t;
+}
+
+int partition(int arr[], int low, int high) {
+    int pivot = arr[high];
+    int i = (low - 1);
+    for (int j = low; j &lt; high; j++) {
+        if (arr[j] &lt; pivot) {
+            i++;
+            swap(&amp;arr[i], &amp;arr[j]);
+        }
+    }
+    swap(&amp;arr[i + 1], &amp;arr[high]);
+    return (i + 1);
+}
+
+void quicksort(int arr[], int low, int high) {
+    if (low &lt; high) {
+        int pi = partition(arr, low, high);
+        quicksort(arr, low, pi - 1);
+        quicksort(arr, pi + 1, high);
+    }
+}
+
+int main() {
+    FILE *in = fopen("input.txt", "r");
+    if (!in) return 1;
+    int arr[1000], n = 0;
+    while (fscanf(in, "%d", &amp;arr[n]) == 1) n++;
+    fclose(in);
+
+    quicksort(arr, 0, n - 1);
+
+    FILE *out = fopen("sorted.txt", "w");
+    if (!out) return 1;
+    for (int i = 0; i &lt; n; i++) fprintf(out, "%d\n", arr[i]);
+    fclose(out);
+    return 0;
+}</pre>
+<p>这是一个标准的 Lomuto 分区快速排序，没有用 libc 的 <code>qsort()</code>。</p>
+</section>
+
+<!-- ============================ 8 ============================ -->
+<section id="s8">
+<h2>8 · 强化学习 GRPO：从原理到踩坑</h2>
+
+<h3>8.1 强化学习，一段话讲清</h3>
+<p>SFT 告诉模型"该说什么"；强化学习不告诉答案，只告诉模型"说得好不好"，也就是一个分数，叫<b>奖励</b>（reward）。模型自己去尝试（每次尝试就是一条 rollout），以后多做分数高的做法，少做分数低的做法。在强化学习里，模型本身叫<b>策略</b>（policy）。</p>
+<p>我们的奖励来自判卷：工作目录里的文件对了得 0.6（主输入）+ 0.4（held-out 数字），另外有一点帮助学习的小分（能编译 +0.1、部分排好序 +0.1×比例），每调用一次工具扣 0.01，最高约 0.95。</p>
+
+<h3 id="s8-2">8.2 GRPO 的核心：同一道题做几遍，组内比较</h3>
+<ol class="steps">
+  <li><b>同一道题采样 G 次。</b>我们 G=4，温度 1.0（温度越高，回答越随机、越多样）。</li>
+  <li><b>每次打分</b>，得到 4 个奖励 r₁…r₄。</li>
+  <li><b>算"优势"：</b>A<sub>i</sub> = (r<sub>i</sub> − 组平均) ÷ 组标准差。比组里平均好的，优势为正；比平均差的，优势为负。</li>
+  <li><b>更新：</b>提高正优势回答里每个 token 的概率，降低负优势的。每一步的改动幅度会被截断（clip），防止一次改太多。</li>
+  <li><b>拴住：</b>再加一个 KL 惩罚，新模型偏离起点（这里是 SFT v4）太远就扣分，防止为了奖励把原本会的东西忘掉。</li>
+</ol>
+<p>它叫"组相对"（Group Relative），是因为不需要另外训练一个"裁判模型"来估计每条回答好不好，<b>同组的平均分就是基准线</b>。</p>
+
+<div class="chart-card calc" id="calc">
+  <p class="ctitle">动手算一算：一组 4 次 rollout 的优势</p>
+  <p class="csub">默认值就是我们 GRPO 第一步的真实情况：4 次里 1 次做对（0.95），3 次失败（0）。日志里的均值 0.24、标准差 0.48 就是这么来的。</p>
+  <div class="inputs">
+    <label>r₁ <input type="number" step="0.05" min="0" max="1" value="0.95" data-i="0"></label>
+    <label>r₂ <input type="number" step="0.05" min="0" max="1" value="0" data-i="1"></label>
+    <label>r₃ <input type="number" step="0.05" min="0" max="1" value="0" data-i="2"></label>
+    <label>r₄ <input type="number" step="0.05" min="0" max="1" value="0" data-i="3"></label>
+  </div>
+  <div>
+    <button class="btn" type="button" data-preset="0.95,0,0,0">1 对 3 错（GRPO 第 1 步）</button>
+    <button class="btn" type="button" data-preset="0.95,0.95,0,0">2 对 2 错</button>
+    <button class="btn" type="button" data-preset="0.95,0.95,0.95,0.94">几乎全对</button>
+    <button class="btn" type="button" data-preset="0,0,0,0">全错（旧 GRPO）</button>
+  </div>
+  <p class="summary" id="calc-summary"></p>
+  <div class="legend"><span><span class="k rect s1"></span>正优势：以后更常这样做</span><span><span class="k rect neg"></span>负优势：以后更少这样做</span></div>
+  <div id="chart-adv" data-label="每次 rollout 的优势"></div>
+</div>
+<div class="callout key"><span class="tag">一个关键推论</span><p>如果一组 4 次的分数完全相同（全对或全错），标准差为 0，优势全是 0，<b>这一组什么也学不到</b>。所以 GRPO 有一个前提：模型对这道题"有时成功、有时失败"。</p></div>
+
+<h3>8.3 第一次 GRPO 为什么一点没学到</h3>
+<p>旧的 GRPO 是从格式坏掉的 SFT v2 出发的。那个模型在训练环境里一次都没成功过（路径错、工具名错、格式错），48 条 rollout 奖励全是 0，优势全是 0，梯度也就是 0，所以训完的模型和训练前一模一样。再加上 1024 的预算截断和偷看判卷的漏洞，那次 GRPO 不可能有任何效果。</p>
+<p>这一次，开始前我们先做了一次"有没有信号"的检查：让 SFT v4 以温度 1.0 在 8 个训练变体上各做 4 次，32 次里成功 21 次，<b>8 组里有 7 组成败混合</b>，有信号，才开始跑 GRPO。16 步里每一步的组内都有差异。</p>
+
+<h3>8.4 那几个参数是什么意思</h3>
+<table>
+  <thead><tr><th>参数</th><th>我们的值</th><th>直观理解</th></tr></thead>
+  <tbody>
+    <tr><td>温度（temperature）</td><td>训练 1.0，评测 0.8</td><td>采样的随机程度。训练时高一点，才有"有时对、有时错"的多样性</td></tr>
+    <tr><td>组大小 G</td><td>4</td><td>同一道题做几遍来比较。越大，基准线越准，计算也越贵</td></tr>
+    <tr><td>学习率</td><td>2e-5</td><td>每步参数挪多大</td></tr>
+    <tr><td>步数</td><td>16（每步 1 道题 × 4 次）</td><td>一共只有 64 次尝试，属于很小规模的 RL</td></tr>
+    <tr><td>KL 系数 β</td><td>0.04</td><td>"拴绳"的松紧。实际 KL 一直小于 0.007，说明离 SFT v4 很近</td></tr>
+    <tr><td>输出预算</td><td>2048 token</td><td>整条多轮轨迹（含工具结果）的总长度上限</td></tr>
+  </tbody>
+</table>
+
+<h3 id="s8-5">8.5 奖励被钻空子（reward hacking）</h3>
+<p>第一次 GRPO 跑完后，我们在温度 1.0 下用 12 个新输入各做 2 次来评测，结果让人一惊：</p>
+<div class="chart-card">
+  <p class="ctitle">温度 1.0 下的表现（24 次尝试）</p>
+  <p class="csub">"文件正确"几乎没变，"完全通过"却从 17 掉到 0：GRPO 保住了奖励里有的部分，丢掉了奖励里没有的部分</p>
+  <div class="legend"><span><span class="k rect s1"></span>完全通过（含最终答案）</span><span><span class="k rect s2"></span>文件正确（奖励里有的部分）</span></div>
+  <div id="chart-t1" data-label="温度 1.0 下三组的文件正确与完全通过次数"></div>
+  <details class="table-view"><summary>表格视图</summary>
+    <table><thead><tr><th>模型</th><th class="num">完全通过</th><th class="num">文件正确</th><th class="num">答案正确</th><th class="num">平均环境奖励</th><th class="num">读过 sorted.txt</th></tr></thead>
+    <tbody>
+      <tr><td>SFT v4</td><td class="num">17/24</td><td class="num">21/24</td><td class="num">17/24</td><td class="num">0.83</td><td class="num">17/24</td></tr>
+      <tr><td>GRPO：只奖励文件</td><td class="num">0/24</td><td class="num">21/24</td><td class="num">0/24</td><td class="num">0.84</td><td class="num">0/24</td></tr>
+      <tr><td>GRPO：+ 最终答案奖励</td><td class="num">18/24</td><td class="num">20/24</td><td class="num">18/24</td><td class="num">0.79</td><td class="num">—</td></tr>
+    </tbody></table>
+  </details>
+</div>
+<p>原因：奖励只看工作目录里的文件，每调用一次工具还扣 0.01 分，而"最终答案对不对"根本不在奖励里。最后一步"读 <code>sorted.txt</code>"在奖励看来只有坏处：不加分，还扣 0.01。GRPO 很快就学会了省掉它（24 次里一次都没读，SFT v4 是 17 次）。可是不读结果，就不知道排好序的数字，最终回答变成了把输入原样编号列一遍：</p>
+<pre><span class="cmt">题目给的数：23 -41 58 7 90 -12 33 33 5 76 -8 19</span>
+
+<span class="cmt">SFT v4 的最终回答（读过 sorted.txt）：</span>
+-41
+-12
+-8
+5 … 76
+90
+
+<span class="cmt">只奖励文件的 GRPO 的最终回答（没读 sorted.txt）：</span>
+<span class="bad">1. 23
+2. -41
+3. 58 … 11. -8
+12. 19</span></pre>
+<p>它的奖励甚至还涨了一点（0.83 → 0.84），可题目要求的事情被破坏了。用答案判卷函数回头去检查那次训练记录下来的 rollout，能看到这个偏移是怎么一步步发生的：</p>
+<div class="chart-card">
+  <p class="ctitle">训练中每一步 4 次 rollout 里，最终答案正确的次数</p>
+  <p class="csub">两次 GRPO 用同样的随机种子，每一步做的是同一道题。只奖励文件的那次：第 1～5 步还有 7/20，第 6～16 步只剩 3/44</p>
+  <div class="legend"><span><span class="k linekey s2"></span>只奖励文件（被钻空子）</span><span><span class="k linekey s1"></span>加上最终答案奖励</span></div>
+  <div id="chart-steps" data-label="两次 GRPO 每一步最终答案正确的次数"></div>
+  <details class="table-view"><summary>表格视图</summary><table id="steps-table"><thead><tr><th class="num">步</th><th class="num">只奖励文件</th><th class="num">+ 答案奖励</th></tr></thead><tbody></tbody></table></details>
+</div>
+<div class="callout key"><span class="tag">强化学习最重要的一课</span>
+<p>强化学习是一台效率极高的"应试机器"：<b>考什么，它就学什么；没考的，它会毫不犹豫地牺牲掉。</b>这里只用了 16 步、64 次尝试。设计奖励时要问自己三个问题：</p>
+<ol>
+  <li>奖励和最终的评测标准一致吗？</li>
+  <li>有没有某个小惩罚（这里是每次调用扣 0.01）正好和一个必要步骤冲突？</li>
+  <li>除了看分数，有没有去看它实际在做什么？这一次正是看了轨迹才发现的。</li>
+</ol></div>
+
+<h3>8.6 修复，以及诚实的结果</h3>
+<p>修法是给 GRPO 加一项"最终答案奖励"，规则和评测完全一样：</p>
+<pre>def final_answer_reward(prompts, completions, **kwargs):
+    """最终回复以排好序的数字结尾得 1.0，否则 0.0。"""
+    rewards = []
+    for prompt, completion in zip(prompts, completions):
+        numbers = 从题目里取出这道题给的数字
+        final = 最后一条不带工具调用的 assistant 消息
+        rewards.append(1.0 if final_answer_ok(final, numbers) else 0.0)
+    return rewards
+<span class="cmt"># 总奖励 = 环境奖励（文件） + 最终答案奖励，两者权重都是 1</span></pre>
+<p>现在读 <code>sorted.txt</code> 虽然花 0.01，却能换来答案的 1 分，模型就不会再省掉它了。修好之后重新训练 16 步：</p>
+<ul>
+  <li>温度 1.0：<b>18/24</b>（SFT v4 是 17/24）；</li>
+  <li>温度 0.8：<b>11/12</b>（SFT v4 是 12/12）。</li>
+</ul>
+<p>两边都只差一次，在噪声范围内。所以诚实的结论是：<b>修好奖励之后，GRPO 不再破坏任务，但 16 步的规模测不出额外的提升。这次的进步来自 SFT 和 DAgger。</b></p>
+<details class="deep"><summary>深入一点：为什么这次 RL 没带来提升，要怎样才能看到</summary>
+  <ul>
+    <li><b>天花板：</b>SFT v4 在正常温度下已经 12/12。RL 的空间只剩"高温采样下更稳"这一点。</li>
+    <li><b>规模太小：</b>16 步 × 每步 1 道题 × 4 次。真实的 RL 训练是成百上千步，每步几十上百道题，每组 8～64 次。</li>
+    <li><b>每步只有一道题：</b>每一步的奖励波动很大（0.24～0.95），是因为每一步做的是不同的题，并不代表模型时好时坏。</li>
+    <li><b>要看到 RL 的提升，</b>通常需要：更难、SFT 解决不了的变体；更多步数和更大的组；每步多道题；以及先确认基线成功率既不接近 0、也不接近 100%。</li>
+  </ul>
+</details>
+
+<h3>8.7 什么时候该用 RL</h3>
+<ul>
+  <li><b>有可靠的、和目标一致的自动评分。</b>评分有漏洞，RL 一定会找到它。</li>
+  <li><b>模型已经"有时能成功"。</b>成功率接近 0（像旧 GRPO）或接近 100%，组内都没有差异，就学不到东西。</li>
+  <li><b>格式和基本流程已经由 SFT 教会。</b>RL 擅长打磨和探索，不擅长从零教会格式。</li>
+</ul>
+
+<h3 id="s8-8">8.8 SFT → DAgger → GRPO 是必修的三步吗？</h3>
+<p>不是。它们是三种工具，各自解决一个具体问题。常见的顺序是先 SFT、再 DAgger、最后 RL，因为后一步要靠前一步打下的基础。但每一步做不做，应该先测通过率再决定，而不是照着配方走完。</p>
+<p>我们自己的数据就能说明这一点（fresh12：12 道训练时没见过的题）：</p>
+<table>
+  <thead><tr><th>阶段</th><th>结果</th><th>这一步解决了什么</th></tr></thead>
+  <tbody>
+    <tr><td>原始模型</td><td>0/12</td><td class="muted">—</td></tr>
+    <tr><td>修格式之前做的 SFT</td><td>没有进步</td><td>训练和推理的格式对不上，学到的东西用不上（第 3 章）</td></tr>
+    <tr><td>SFT v3：修好格式，28 条老师示范</td><td>6/12</td><td>从"完全不会"到"一半能做对"</td></tr>
+    <tr><td>再加 DAgger：18 条纠错示范，得到 v4</td><td>12/12</td><td>学会从自己的错误里爬回来</td></tr>
+    <tr><td>再加 GRPO：训练 16 步</td><td>温度 1.0 下 17/24 → 18/24</td><td>只差 1 次，在随机波动范围内；第一版还因为奖励漏洞变差了（8.5 节）</td></tr>
+  </tbody>
+</table>
+<p>在这个任务上，真正教会模型的是 SFT 和 DAgger。<b>提升最大的一步也不是换算法，而是让训练和推理用同一种格式。</b></p>
+
+<h4>其实只有两种信号</h4>
+<ul>
+  <li><b>模仿</b>（SFT、DAgger）：模型输出的每个 token 都有标准答案。信号多、稳定、便宜。</li>
+  <li><b>奖励</b>（GRPO）：整个做题过程只换来一个分数。信号少，要训练很多步；好处是直接优化你关心的结果，有可能超过老师。</li>
+</ul>
+<p>DAgger 和 GRPO 都让学生自己做题，所以都能治"走偏之后不会改"。区别在信号从哪里来：DAgger 是老师逐 token 给答案，GRPO 只有最后一个分数。<b>有老师时，DAgger 通常更省力；没有老师，或者想超过老师时，只能用 RL。</b>第 16 章会在源码里指给你看：这两种信号在 loss 里只差一个乘数。</p>
+
+<h4>按测量结果选工具</h4>
+<ol class="steps">
+  <li><b>先打底子：</b>严格的判卷程序、训练时没见过的评测题、训练和推理格式一致。这一步不做，后面全白费，第 3 章就是这样。</li>
+  <li><b>通过率接近 0：</b>做 SFT。这时 RL 几乎拿不到信号：一组全错，优势全是 0。</li>
+  <li><b>通过率中等，失败多发生在走偏之后：</b>有老师就用 DAgger，没有就用 RL。</li>
+  <li><b>通过率已经很高：</b>RL 拿不到多少信号，换更难的题，或者就此打住。我们的 SFT v4 在温度 0.8 下已经 12/12，GRPO 训练时把温度提到 1.0，就是为了让它多犯点错、组里有对有错。</li>
+</ol>
+
+<div class="callout key"><span class="tag">两点要说清楚</span>
+<p><b>DAgger 是否必需，我们没有验证。</b>我们没做过"SFT v3 直接接 GRPO、跳过 DAgger"的对照实验，所以不能断定在这个任务上 DAgger 一定比 GRPO 好。</p>
+<p><b>"学会"的范围。</b>这里指在没见过的 12 组数字、没见过的工作目录、换到 wombat 里都能稳定做对。这说明它学会了这一个任务，不代表它写 C 或编程的整体能力变强了。</p></div>
+
+<details class="deep"><summary>深入一点：业界的经验也类似</summary>
+  <p>大模型的常见流程是预训练、SFT，然后 RL。DeepSeek-R1 的论文在 32B 模型上做过比较：用大模型的输出做蒸馏（SFT），比直接对它做大规模 RL 效果更好，也更省算力。</p>
+  <p>DAgger 的思路在大模型里一般叫"在线蒸馏"（on-policy distillation）：学生自己生成，老师在学生生成的内容上逐 token 给监督。做法和我们的略有不同：老师给学生生成的每个 token 打分，而不是接手往下写。</p>
+</details>
+</section>
+
+<!-- ============================ 9 ============================ -->
+<section id="s9">
+<h2>9 · 工程上的坑：每一个都会悄悄毁掉实验</h2>
+<p>下面这些问题都不是算法问题，可每一个都足以让你得出错误的结论。</p>
+<table>
+  <thead><tr><th>坑</th><th>症状</th><th>原因</th><th>修法</th></tr></thead>
+  <tbody>
+    <tr><td>训练格式 ≠ 使用格式</td><td>怎么训都没进步，甚至变差</td><td>分开渲染、缺工具说明、路径和工具名不对</td><td>一个格式模块 + 自动断言</td></tr>
+    <tr><td>判卷器被当成工具</td><td>模型能偷看判卷结果</td><td>TRL 把公开方法都当工具</td><td>改成私有方法</td></tr>
+    <tr><td>输出预算太小</td><td>rollout 被截断，奖励为 0</td><td>预算按整条轨迹算</td><td>1024 → 2048</td></tr>
+    <tr><td>死循环残留进程</td><td>机器越来越慢</td><td>超时只杀了 shell</td><td>独立进程组，一起清理</td></tr>
+    <tr><td>判卷太松</td><td>背答案也能"通过"</td><td>不查输入数字和最终答案</td><td>加上这两项检查</td></tr>
+    <tr><td>二进制输出</td><td>GRPO 第 7 步崩溃</td><td>判卷按严格 UTF-8 读 <code>sorted.txt</code></td><td>容错读取，判 0 分</td></tr>
+    <tr><td>Ollama 模板</td><td>工具说明是乱码</td><td>Go 模板输出结构体</td><td>把 Jinja 模板嵌进 GGUF</td></tr>
+    <tr><td>默认开启思考</td><td>模型先长篇思考</td><td>wombat 不传 think，Ollama 默认开启</td><td>服务模板强制关闭</td></tr>
+    <tr><td>工作目录不存在</td><td>第一条 bash 就失败</td><td>wombat 不自动创建</td><td>会话开始前先建好</td></tr>
+    <tr><td>会话状态没处理全</td><td>评测卡住直到超时</td><td>只把 idle 当结束，漏了 waiting、failed</td><td>只要不是 running 就算结束</td></tr>
+    <tr><td>预算提醒</td><td>前缀检查失败</td><td>wombat 第 8 轮起临时插入提醒</td><td>在断开处切段</td></tr>
+    <tr><td>同时跑太多任务</td><td>内存耗尽，训练被系统杀掉</td><td>两个 float32 训练 + 31B 模型同时运行</td><td>一次只跑一个重任务；长序列开梯度检查点</td></tr>
+    <tr><td>日志管道掩盖失败</td><td>以为训练完了，其实第 0 步就死了</td><td>管道的返回码是 grep 的</td><td><code>set -o pipefail</code>，并检查产物是否存在</td></tr>
+  </tbody>
+</table>
+</section>
+
+<!-- ============================ 10 ============================ -->
+<section id="s10">
+<h2>10 · 评测怎样才可信</h2>
+<ul>
+  <li><b>新鲜输入：</b>12 个评测输入和 28 个训练输入不重叠，程序启动时自动断言；verifier 用的 held-out 数字也不在任何一组里。</li>
+  <li><b>严格判卷：</b>第 1.2 节的五项检查，文件在磁盘上重新编译验证。</li>
+  <li><b>同样的条件：</b>每组用同样的温度、同样的随机种子、同样的回合上限。</li>
+  <li><b>同样的考场：</b>在 wombat 里，基线和学生的 prompt 渲染结果逐字相同，两者只差权重。</li>
+  <li><b>可以复查：</b>学生在 wombat 里写出的真实文件就在 <code>/tmp/wombat-eval/root/runs/sft-v4/v*/qsort/</code>；每一次请求和响应都由日志代理记录在 <code>outputs/wombat-requests.jsonl</code>。</li>
+  <li><b>审计训练数据：</b><code>audit_training_data.py</code> 会把每一段训练文字解码出来。结果：只有 8 种命令（<code>mkdir</code>、<code>gcc</code>、<code>echo</code> 数字、<code>cat</code>、<code>ls</code>），只碰过 <code>qsort/</code> 下 3 个文件，C 程序只 include 了 <code>stdio.h</code> 和 <code>stdlib.h</code>，可疑模式（网址、<code>curl</code>、<code>rm -rf</code>、<code>system()</code> 等）命中 0 处。</li>
+</ul>
+<div class="callout"><span class="tag">局限，老实说</span>
+<ul>
+  <li>只有一道题。学生本质上是把老师的一套固定做法"蒸馏"了过来，不代表它学会了通用编程。</li>
+  <li>每个输入只采样 1～2 次：12 次里一次成败就是 8 个百分点，24 次里就是 4 个。</li>
+  <li>wombat 里"基线开启思考模式"的参照组没跑（模型 <code>wombat-qsort-base-think:1.7b</code> 已经建好）。</li>
+  <li>GRPO 规模很小，只能说明"修好奖励后不破坏任务"，不能说明 RL 在这里的上限。</li>
+</ul></div>
+</section>
+
+<!-- ============================ 11 ============================ -->
+<section id="s11">
+<h2>11 · 完整流水线与复现</h2>
+<div class="flow">
+  <div class="box"><b>① 老师采集</b>gemma4 在 wombat 里做 28 次，全部通过判卷</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>② 回放翻译</b>翻译成学生的工具和路径，重新执行、再判卷</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>③ SFT v3</b>0 → 6/12</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>④ DAgger</b>学生跑 56 次，18 次失败由老师纠正</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑤ SFT v4</b>6 → 12/12</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑥ GRPO</b>先查信号，再训练，奖励要和评测一致</div>
+</div>
+<div class="flow">
+  <div class="box"><b>⑦ wombat 回放</b>46 个片段在真实 wombat 里回放，记录请求</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑧ Ollama 渲染</b>逐字 prompt，前缀检查，切段</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑨ SFT-wombat v4</b>合并、嵌入服务模板、转 GGUF</div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑩ wombat 评测</b>0 → 12/12</div>
+</div>
+<p>复现命令（在 <code>rl-demo/</code> 下运行，一次只跑一个重任务）：</p>
+<pre><span class="cmt"># 0. 格式自检（和 TRL 逐 token 对照）</span>
+uv run python agentic/chat_format.py
+
+<span class="cmt"># 1. SFT v3：回放老师轨迹 → 训练 → 评测</span>
+uv run python build_sft_dataset.py
+uv run python train_sft.py --output-dir outputs/sft-v3
+uv run python agentic/eval_agentic.py --variant-set fresh12 --adapter outputs/sft-v3 --output outputs/eval-v3-fresh12-sft.json
+
+<span class="cmt"># 2. DAgger：学生在训练变体上跑 → 老师接手失败的 → SFT v4</span>
+uv run python agentic/dagger.py student --adapter outputs/sft-v3 --samples 2 --output outputs/dagger/student-0.jsonl
+uv run python agentic/dagger.py teacher --rollouts 'outputs/dagger/student-*.jsonl' --output outputs/dagger/episodes.jsonl
+uv run python build_sft_dataset.py --extra outputs/dagger/episodes.jsonl --output outputs/sft-v4.jsonl \
+    --stats outputs/sft-v4-stats.json --preview outputs/sft-v4-preview.txt
+uv run python train_sft.py --dataset outputs/sft-v4.jsonl --output-dir outputs/sft-v4 --max-length 2304
+
+<span class="cmt"># 3. GRPO：从合并后的 SFT v4 出发（奖励 = 文件 + 最终答案）</span>
+uv run python merge_adapter.py --adapter outputs/sft-v4 --dtype float32 --output outputs/merged-sft-v4-f32
+uv run python agentic/train_agentic.py --model outputs/merged-sft-v4-f32 --tasks quicksort-train \
+    --num-generations 4 --per-device-batch 4 --max-steps 16 --learning-rate 2e-5 --beta 0.04 \
+    --temperature 1.0 --gradient-checkpointing --output-dir outputs/grpo-v5
+
+<span class="cmt"># 4. 审计训练数据</span>
+uv run python audit_training_data.py outputs/sft-v4.jsonl outputs/sft-wombat-v4.jsonl</pre>
+<p>wombat 部分的完整步骤（回放、渲染、合并时嵌入模板、转 GGUF、<code>ollama create</code>、评测）见 <code>agentic/README.md</code> 的 v3 一节。</p>
+<p>想知道每一步的代码在哪里、该看哪几行，见第 16 章。</p>
+</section>
+
+<!-- ============================ 12 ============================ -->
+<section id="s12">
+<h2>12 · 十二条经验</h2>
+<ol>
+  <li><b>先看训练文本，再下结论。</b>把样本原样渲染出来，看边界，数异常。</li>
+  <li><b>用正确示范训练反而变差，就去查管线</b>，而不是加数据、加步数。</li>
+  <li><b>训练格式必须和使用格式逐 token 一致</b>：模板、系统提示、工具说明、工具名、路径。</li>
+  <li><b>把"格式一致"写成断言</b>，每次训练前自动运行。</li>
+  <li><b>第一步的 loss 是一个便宜的体检指标</b>：高得离谱，先怀疑格式。</li>
+  <li><b>老师的示范要在学生自己的考场里重新执行一遍</b>，观测由考场产生，再判一次卷。</li>
+  <li><b>完美示范教不会纠错。</b>DAgger 让学生在自己犯的错上看到老师的示范。</li>
+  <li><b>想让模型学会复制，就让数据里的那样东西多变</b>（这里是工作目录路径）。</li>
+  <li><b>不要猜模型看到了什么，让软件渲染给你看</b>（<code>_debug_render_only</code>、<code>apply_chat_template</code>）。</li>
+  <li><b>RL 之前先检查组内有没有差异。</b>全对或全错，什么也学不到。</li>
+  <li><b>奖励就是"考纲"。</b>奖励和评测不一致，RL 一定会钻这个空子。看行为，不要只看分数。</li>
+  <li><b>评测要严、要新、要一致</b>：新鲜输入、在磁盘上重新验证、同样的条件、同样的考场、结果可以复查。</li>
+</ol>
+</section>
+
+<!-- ============================ 13 ============================ -->
+<section id="s13">
+<h2>13 · 自测题</h2>
+<p>先自己想一想，再点开看答案。</p>
+<details class="quiz"><summary>1. 为什么"用正确示范训练后，结果比不训还差"是一个强烈的信号？</summary><div>正确的示范不应该让模型变差。变差说明模型学到的不是示范本身，而是示范被处理后的另一种样子，问题在管线（格式、上下文、路径），不在模型的能力。</div></details>
+<details class="quiz"><summary>2. 训练时为什么不在工具返回结果上算 loss？</summary><div>工具结果是环境给的，不是模型该说的。如果把它也当训练目标，模型会学着自己"编造"工具输出，而不是等考场返回真实结果。</div></details>
+<details class="quiz"><summary>3. SFT v3 已经 6/12。再多收几十条完美示范，能解决剩下的失败吗？</summary><div>不一定。剩下的失败都是"出错后不会恢复"，完美示范里根本没有出错的状态（误差累积）。需要像 DAgger 那样，在学生自己犯错的状态上由老师示范怎么纠正。</div></details>
+<details class="quiz"><summary>4. 一组 4 次 rollout 的奖励是 [0, 0, 0, 0]，这一组产生的梯度是多少？为什么？</summary><div>0。优势 = (奖励 − 组平均) ÷ 组标准差，4 个奖励相同，优势全是 0，没有"哪个更好"可学。在上面的计算器里点"全错"可以看到。</div></details>
+<details class="quiz"><summary>5. 为什么第一次 GRPO 学会了"不读 sorted.txt"？</summary><div>奖励只看文件，每调用一次工具扣 0.01，最终答案不在奖励里。读文件不加分还扣分，于是被省掉了，代价是最终答案错了，而这一点奖励看不到。</div></details>
+<details class="quiz"><summary>6. 为了让 wombat 里的学生学会"复制工作目录"而不是"背下来"，我们做了什么？</summary><div>回放时用了 12 种不同的工作目录（3 个根目录 × 4 种子目录），评测用的是从没见过的第 13 种。学生必须从系统提示里把路径抄过来，背是背不出来的。</div></details>
+<details class="quiz"><summary>7. 怎样确认模型在 Ollama 里看到的文字和训练时一样？</summary><div>用 <code>_debug_render_only</code> 让 Ollama 只渲染、不生成，把结果和 Python 端的训练格式逐字比较；还要比较基线模型和学生模型的渲染结果，确保两者只差权重。</div></details>
+<details class="quiz"><summary>8. 什么情况下强化学习才可能带来提升？</summary><div>三个条件同时满足：有可靠且和目标一致的自动评分；模型已经有时成功、有时失败（组内有差异）；格式和基本流程已经由 SFT 教会。</div></details>
+<details class="quiz"><summary>9. DAgger 为什么不需要新的训练代码？</summary><div>它和 SFT 用的是同一个 loss，区别只在数据：<code>dagger.py</code> 第 190 行把学生说的话标成 -100，只留下老师接手之后的 token。这些样本通过 <code>build_sft_dataset.py --extra</code> 并进 SFT 数据，再用同一个 <code>train_sft.py</code> 训练（16.5 节）。</div></details>
+<details class="quiz"><summary>10. GRPO 的 loss 和 SFT 的 loss 是什么关系？</summary><div>每批数据只更新一次时，GRPO 每个 token 的梯度是 −A·∇log p，SFT 是 −∇log p。也就是说，GRPO 等于把 SFT 的 loss 乘上优势 A，训练的 token 换成学生自己生成的。A 为正就多这样做，为负就少这样做，为 0 就什么也不改（16.6 节）。</div></details>
+<details class="quiz"><summary>11. 想知道一条训练样本到底训练了哪些 token，最快的办法是什么？</summary><div>把它按标签渲染出来看：<code>build_sft_dataset.py</code> 的 <code>preview()</code> 会用 [[ ]] 标出参与训练的部分，预览文件在 <code>outputs/*-preview.txt</code>；要统计全部数据，跑 <code>audit_training_data.py</code>（16.8 节）。</div></details>
+</section>
+
+<!-- ============================ 14 ============================ -->
+<section id="s14">
+<h2>14 · 术语表</h2>
+<table>
+  <thead><tr><th style="width:26%">术语</th><th>意思</th></tr></thead>
+  <tbody>
+    <tr><td>token</td><td>模型处理文字的最小单位，大致是半个词或一个字</td></tr>
+    <tr><td>聊天模板（chat template）</td><td>把多条消息拼成一段文字的规则，决定模型实际看到什么</td></tr>
+    <tr><td>特殊 token</td><td>如 <code>&lt;|im_start|&gt;</code>、<code>&lt;|im_end|&gt;</code>，标记消息的开头和结尾</td></tr>
+    <tr><td>工具调用（tool call）</td><td>模型输出的 <code>&lt;tool_call&gt;{...}&lt;/tool_call&gt;</code>，由外部程序执行</td></tr>
+    <tr><td>考场 / harness</td><td>执行工具、把结果交还给模型的程序：HarnessEnv、wombat</td></tr>
+    <tr><td>轨迹 / rollout</td><td>一次完整的做题过程：所有轮次的动作和结果</td></tr>
+    <tr><td>loss（损失）</td><td>模型对目标文字的"意外程度"，训练就是降低它</td></tr>
+    <tr><td>loss mask / 标签 -100</td><td>标记哪些 token 不参与训练（系统提示、题目、工具结果）</td></tr>
+    <tr><td>LoRA</td><td>只训练一组很小的补丁矩阵，不动原模型参数</td></tr>
+    <tr><td>epoch / 学习率</td><td>把数据过一遍 / 每步参数挪多大</td></tr>
+    <tr><td>SFT（监督微调）</td><td>给模型看正确示范，让它模仿</td></tr>
+    <tr><td>蒸馏（distillation）</td><td>用强模型（老师）的输出训练弱模型（学生）</td></tr>
+    <tr><td>误差累积（exposure bias）</td><td>模仿学习只见过完美历史，一旦偏离就越错越多</td></tr>
+    <tr><td>DAgger</td><td>让学生自己跑，在它走到的状态上由老师示范，再把示范加入训练</td></tr>
+    <tr><td>在线蒸馏（on-policy distillation）</td><td>学生自己生成，老师在学生生成的内容上逐 token 给监督；思路和 DAgger 相同</td></tr>
+    <tr><td>强化学习（RL）</td><td>不给答案，只给分数，模型通过尝试来改进</td></tr>
+    <tr><td>策略（policy）</td><td>强化学习里对"模型本身"的叫法</td></tr>
+    <tr><td>奖励（reward）</td><td>给一次尝试打的分数</td></tr>
+    <tr><td>优势（advantage）</td><td>这次尝试比同组平均好多少（按标准差归一化）</td></tr>
+    <tr><td>GRPO</td><td>同一道题采样一组，用组内比较计算优势的 RL 算法</td></tr>
+    <tr><td>KL 惩罚 / β</td><td>限制新模型离起点太远的"拴绳"</td></tr>
+    <tr><td>温度（temperature）</td><td>采样的随机程度，越高越多样</td></tr>
+    <tr><td>奖励被钻空子（reward hacking）</td><td>模型找到"拿高分但没做对事"的捷径</td></tr>
+    <tr><td>held-out</td><td>刻意不给模型看的数据，用来检验是不是真的学会了</td></tr>
+    <tr><td>前缀保持（prefix-preserving）</td><td>模板的一种性质：逐轮拼接和一次性渲染结果相同</td></tr>
+    <tr><td>GGUF / Ollama</td><td>本地运行模型的文件格式 / 本地运行模型的软件</td></tr>
+    <tr><td>思考模式（thinking）</td><td>Qwen3 先在 <code>&lt;think&gt;</code> 里推理再回答的模式</td></tr>
+  </tbody>
+</table>
+</section>
+
+<!-- ============================ 15 ============================ -->
+<section id="s15">
+<h2>15 · 文件地图</h2>
+<table class="path-list">
+  <thead><tr><th>文件</th><th>做什么</th></tr></thead>
+  <tbody>
+    <tr><td><code>agentic/chat_format.py</code></td><td>唯一的格式来源：系统提示、工具说明、token 拼接、解析、回合循环 <code>rollout()</code>、和 TRL 对照的自检、服务模板</td></tr>
+    <tr><td><code>agentic/tasks.py</code></td><td>题目、训练变体与新鲜变体、严格判卷 <code>verify_quicksort</code>、最终答案检查</td></tr>
+    <tr><td><code>agentic/env.py</code></td><td>Python 考场 HarnessEnv：3 个工具、进程组清理、奖励</td></tr>
+    <tr><td><code>agentic/eval_agentic.py</code></td><td>Python 考场评测（12 个新鲜变体，严格通过）</td></tr>
+    <tr><td><code>build_sft_dataset.py</code></td><td>回放老师轨迹 → token 化 → 逐条格式断言；<code>--extra</code> 合并 DAgger 片段</td></tr>
+    <tr><td><code>train_sft.py</code></td><td>SFT 训练（直接读取 token 与标签）</td></tr>
+    <tr><td><code>agentic/dagger.py</code></td><td>DAgger：学生 rollout、老师接手</td></tr>
+    <tr><td><code>agentic/train_agentic.py</code></td><td>GRPO 训练（每个训练变体一个环境，含最终答案奖励）</td></tr>
+    <tr><td><code>agentic/wombat_replay.py</code></td><td>替身模型 + 在真实 wombatd 里回放</td></tr>
+    <tr><td><code>build_wombat_dataset.py</code></td><td>Ollama 逐字渲染 → wombat 格式训练数据（含切段）</td></tr>
+    <tr><td><code>agentic/eval_wombat.py</code></td><td>在真实 wombatd 里评测，磁盘上验证</td></tr>
+    <tr><td><code>agentic/ollama_proxy.py</code></td><td>记录 wombat 和 Ollama 之间每个请求的透明代理</td></tr>
+    <tr><td><code>merge_adapter.py</code></td><td>合并 LoRA；<code>--serving-template</code> 嵌入服务模板</td></tr>
+    <tr><td><code>audit_training_data.py</code></td><td>审计训练数据里到底训练了什么</td></tr>
+    <tr><td><code>agentic/README.md</code></td><td>英文版的完整记录（v3 一节）</td></tr>
+  </tbody>
+</table>
+<p>主要数据和报告（都在 <code>outputs/</code> 下）：老师轨迹 <code>teacher/verified.jsonl</code>；训练数据 <code>sft-v3.jsonl</code>、<code>sft-v4.jsonl</code>、<code>sft-wombat-v4.jsonl</code>（以及可读预览 <code>*-preview.txt</code>）；DAgger <code>dagger/</code>；wombat 回放记录 <code>wombat/</code>；评测报告 <code>eval-v3-*.json</code>；GRPO 的 rollout 记录 <code>grpo-v4/completions/</code>、<code>grpo-v5/completions/</code>。旧的、格式坏掉的数据集 <code>sft-dataset-v2.jsonl</code> 也保留着，第 3 章的证据可以在里面亲眼看到。</p>
+<p>每个文件该从哪里读起、看哪几行，见第 16 章。</p>
+</section>
+
+<!-- ============================ 16 ============================ -->
+<section id="s16">
+<h2>16 · 代码导读：对照源码读一遍</h2>
+<p>前面各章讲的是"为什么"，这一章带你在源码里找到"在哪里"。建议一边开着这份讲义，一边开着编辑器，按下面 6 站的顺序读。路径都相对 <code>rl-demo/</code>，行号以 2026-12-01 的代码为准，TRL 是 1.19.0 版。代码块是源码节选，"…"表示省略的行；中文注释是讲义加的，源码里原有的英文注释省略了。</p>
+
+<h3 id="s16-1">16.1 先抓住主线：三种方法在代码里只差两处</h3>
+<p>SFT、DAgger、GRPO 的代码看起来很多，真正不同的只有两处：<b>训练哪些 token</b>，以及<b>每个 token 的 loss 乘多大的权重</b>。读代码时盯住这两处就行。</p>
+<table>
+  <thead><tr><th>方法</th><th>训练哪些 token</th><th>权重</th><th>在哪里决定</th></tr></thead>
+  <tbody>
+    <tr><td>SFT</td><td>老师写的回合</td><td>1</td><td><code>build_sft_dataset.py:138</code></td></tr>
+    <tr><td>DAgger</td><td>学生出错之后，老师接手写的回合</td><td>1</td><td><code>agentic/dagger.py:190</code></td></tr>
+    <tr><td>GRPO</td><td>学生自己写的回合</td><td>优势 A，可正可负</td><td>TRL 的 <code>grpo_trainer.py</code> 第 2956、3294 行</td></tr>
+  </tbody>
+</table>
+<p>工具返回的内容，三种方法都不训练。下面这张示意图把四种训练样本并排放在一起：</p>
+<div class="chart-card">
+  <p class="ctitle">三种方法分别训练哪些 token（示意图，宽度不按比例）</p>
+  <p class="csub">每一行是一条训练样本，从左到右按时间顺序。鼠标停在每一段上可以看到说明。</p>
+  <div class="legend">
+    <span><span class="k rect s1"></span>参与训练，提高这些 token 的概率（SFT、DAgger 权重为 1；GRPO 权重为 A&gt;0）</span>
+    <span><span class="k rect neg"></span>参与训练，降低这些 token 的概率（GRPO，A&lt;0）</span>
+    <span><span class="k rect ctx"></span>不参与训练</span>
+  </div>
+  <div class="strip-row"><span class="strip-label">SFT：老师的完整示范</span>
+    <div class="strip" role="img" aria-label="SFT：题目和工具结果不训练；老师的每个回合和最终回答都训练，权重 1">
+      <div class="seg ctx" style="flex:3" title="系统提示、工具说明、题目：不训练"><span>题目</span></div>
+      <div class="seg train" style="flex:2" title="老师的回合：训练，权重 1"><span>老师</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="老师的回合：训练，权重 1"><span>老师</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="老师的回合：训练，权重 1"><span>老师</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="老师的最终回答：训练，权重 1"><span>回答</span></div>
+    </div>
+  </div>
+  <div class="strip-row"><span class="strip-label">DAgger：学生出错后老师接手</span>
+    <div class="strip" role="img" aria-label="DAgger：题目、学生出错前的回合和工具结果都不训练；老师接手之后的回合和最终回答训练，权重 1">
+      <div class="seg ctx" style="flex:3" title="系统提示、工具说明、题目：不训练"><span>题目</span></div>
+      <div class="seg ctx" style="flex:2" title="学生自己的回合：只作上下文，不训练"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg ctx" style="flex:2" title="学生自己的回合：只作上下文，不训练"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果里出现第一个错误：老师从下一回合接手"><span>报错</span></div>
+      <div class="seg train" style="flex:2" title="老师接手的回合：训练，权重 1"><span>老师</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="老师的最终回答：训练，权重 1"><span>回答</span></div>
+    </div>
+  </div>
+  <div class="strip-row"><span class="strip-label">GRPO：比组平均好的一次（A&gt;0）</span>
+    <div class="strip" role="img" aria-label="GRPO，优势为正：学生自己的每个回合和最终回答都训练，权重是同一个正数 A">
+      <div class="seg ctx" style="flex:3" title="系统提示、工具说明、题目：不训练"><span>题目</span></div>
+      <div class="seg train" style="flex:2" title="学生自己的回合：训练，权重 A&gt;0"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="学生自己的回合：训练，权重 A&gt;0"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="学生自己的回合：训练，权重 A&gt;0"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg train" style="flex:2" title="学生的最终回答：训练，权重 A&gt;0"><span>回答</span></div>
+    </div>
+  </div>
+  <div class="strip-row"><span class="strip-label">GRPO：比组平均差的一次（A&lt;0）</span>
+    <div class="strip" role="img" aria-label="GRPO，优势为负：学生自己的每个回合和最终回答都训练，权重是同一个负数 A">
+      <div class="seg ctx" style="flex:3" title="系统提示、工具说明、题目：不训练"><span>题目</span></div>
+      <div class="seg neg" style="flex:2" title="学生自己的回合：训练，权重 A&lt;0"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg neg" style="flex:2" title="学生自己的回合：训练，权重 A&lt;0"><span>学生</span></div>
+      <div class="seg ctx" style="flex:1" title="工具结果：不训练"><span>结果</span></div>
+      <div class="seg neg" style="flex:2" title="学生的最终回答（这次答错了）：训练，权重 A&lt;0"><span>回答</span></div>
+    </div>
+  </div>
+  <details class="table-view"><summary>表格视图</summary>
+    <table><thead><tr><th>样本</th><th>参与训练的部分</th><th>权重</th></tr></thead>
+    <tbody>
+      <tr><td>SFT</td><td>老师的每个回合和最终回答</td><td>1</td></tr>
+      <tr><td>DAgger</td><td>老师接手之后的回合和最终回答；学生出错前的回合只作上下文</td><td>1</td></tr>
+      <tr><td>GRPO，A&gt;0</td><td>学生自己的每个回合和最终回答</td><td>同一个正数 A</td></tr>
+      <tr><td>GRPO，A&lt;0</td><td>学生自己的每个回合和最终回答</td><td>同一个负数 A</td></tr>
+    </tbody></table>
+  </details>
+</div>
+<p>注意 GRPO 的两行：一整次尝试只有一个 A，这次尝试里每个 token 乘的都是同一个数。哪一步做得好、哪一步做得差，它分不出来，这就是 8.8 节说的"信号少"。</p>
+
+<h3>16.2 第 1 站：什么叫"做对"（先看裁判）</h3>
+<p>先读判卷，再读学生。不知道怎样才算对，就看不懂后面每一步在优化什么。</p>
+<ul>
+  <li><code>agentic/tasks.py:350</code> 的 <code>verify_quicksort</code>：重新编译学生写的程序，用题目的数字和一组留出数字各跑一次；不许调用 C 库自带的 <code>qsort</code>；还要核对 <code>input.txt</code> 里的数字是不是题目给的那些。</li>
+  <li><code>agentic/tasks.py:419</code> 的 <code>final_answer_ok</code>：最后一条消息的最后 N 个整数，必须等于排好序的输入。</li>
+  <li><code>agentic/env.py:171</code> 的 <code>get_reward</code>：GRPO 用的分数，在判卷结果上加两项小奖励，再按调用次数扣分。</li>
+</ul>
+<pre><span class="cmt"># agentic/tasks.py:389–393：判卷的核心</span>
+main_out, compiled = _compile_and_run(src, input_text)     <span class="cmt"># 重新编译，用题目的数字跑</span>
+heldout_out, _ = _compile_and_run(src, HELDOUT_NUMBERS)    <span class="cmt"># 再用一组留出数字跑</span>
+main_pass = bool(main_out is not None and main_out == sorted(ints) and produced == sorted(ints))
+heldout_pass = bool(heldout_out is not None and heldout_out == HELDOUT_SORTED)
+score = 0.6 * main_pass + 0.4 * heldout_pass
+
+<span class="cmt"># agentic/env.py:184–195：GRPO 的环境奖励（节选）</span>
+score = float(details.get("score", 0.0))                   <span class="cmt"># 上面的 0.6 + 0.4</span>
+if details.get("compiles"):
+    score += 0.1                                           <span class="cmt"># 能编译，小奖励</span>
+score += 0.1 * float(details.get("sortedness", 0.0))       <span class="cmt"># 排得有多整齐，小奖励</span>
+score = min(1.0, score)
+<span class="bad">score = max(0.0, score - 0.01 * self.steps)</span>                <span class="cmt"># 每调用一次工具扣 0.01</span></pre>
+<p>标出来的那一行，就是第一版 GRPO 钻空子的地方（8.5 节）：读 <code>sorted.txt</code> 要多调用一次工具，在这个公式里只有坏处。</p>
+
+<h3>16.3 第 2 站：一次做题怎么变成 token（最重要的文件）</h3>
+<p><code>agentic/chat_format.py:217</code> 的 <code>rollout</code> 是 Agent 的循环：模型说一句，执行工具，把结果接上，再说下一句（2.2 节）。它一边拼 token，一边记一个 <code>mask</code>：模型生成的 token 记 1，别人给的 token 记 0。</p>
+<pre><span class="cmt"># agentic/chat_format.py:226–253（节选）</span>
+ids = fmt.prompt_ids(task_prompt)                  <span class="cmt"># 系统提示 + 工具说明 + 题目</span>
+mask = [0] * len(ids)                              <span class="cmt"># 题目：记 0</span>
+for _ in range(max_turns):
+    new = list(generate(ids))                      <span class="cmt"># 这一回合谁来说，取决于传进来的 generate</span>
+    <span class="sp">…</span>
+    parsed = fmt.parse(new, prefix=ids) if new else {}
+<span class="tr">    ids, mask = ids + new, mask + [1] * len(new)</span>       <span class="cmt"># 模型说的话：记 1</span>
+    <span class="sp">…</span>
+    calls = (parsed.get("tool_calls") or []) if not truncated else []
+    if not calls:                                  <span class="cmt"># 没有工具调用，就是最终回答</span>
+        final_answer = parsed.get("content") or ""
+        <span class="sp">…</span>
+        break
+    <span class="sp">…</span>
+        content = call_tool(env, name, args)       <span class="cmt"># 执行工具</span>
+    <span class="sp">…</span>
+    suffix = fmt.tool_suffix_ids(tool_messages)
+<span class="tr">    ids, mask = ids + suffix, mask + [0] * len(suffix)</span>   <span class="cmt"># 工具结果：记 0</span></pre>
+<p>关键是参数 <code>generate</code>：它决定每一回合的话由谁来说。项目里有四个地方调用 <code>rollout</code>，传进去的 <code>generate</code> 各不相同：</p>
+<table>
+  <thead><tr><th>谁在用</th><th>generate 做什么</th><th>位置</th></tr></thead>
+  <tbody>
+    <tr><td>评测</td><td>让模型自己采样，遇到 <code>&lt;|im_end|&gt;</code> 停</td><td><code>agentic/eval_agentic.py:63</code></td></tr>
+    <tr><td>造 SFT 数据</td><td>照念老师的下一回合</td><td><code>build_sft_dataset.py:114</code></td></tr>
+    <tr><td>DAgger 学生阶段</td><td>让模型采样，同时把每个回合的 token 记下来</td><td><code>agentic/dagger.py:111</code></td></tr>
+    <tr><td>DAgger 老师阶段</td><td>这里要调用 Ollama，所以先自己拼 token；拼完再用 <code>rollout</code> 重放一遍，断言两者逐 token 相同</td><td><code>agentic/dagger.py:219–226</code></td></tr>
+  </tbody>
+</table>
+<p>大家共用一个循环，格式就不会再对不上。GRPO 用的是 TRL 自己的循环，所以还有 <code>chat_format.py:264</code> 的 <code>self_check</code>：每次训练前逐 token 对比这里和 TRL 的结果（4.3 节）。</p>
+
+<h3>16.4 第 3 站：SFT</h3>
+<p><code>build_sft_dataset.py:103</code> 的 <code>replay</code> 把老师的示范在学生的考场里重放一遍（第 5 章），判卷不过就丢掉。决定"训练什么"的只有第 138 行：</p>
+<pre><span class="cmt"># build_sft_dataset.py:114–138（节选）</span>
+def generate(_ids):                                <span class="cmt"># "照念老师的话"</span>
+    text, calls = next(script)                     <span class="cmt"># 老师的下一回合</span>
+    tool_calls = [{"type": "function", "function": {"name": n, "arguments": a}} for n, a in calls]
+    return fmt.assistant_ids(text, tool_calls)     <span class="cmt"># 换成学生格式的 token</span>
+<span class="sp">…</span>
+ep = rollout(fmt, env, task.prompt, generate, max_turns=len(turns))   <span class="cmt"># 评测用的同一个循环</span>
+<span class="sp">…</span>
+<span class="tr">labels = [t if m else -100 for t, m in zip(ep["ids"], ep["mask"])]</span>   <span class="cmt"># mask 为 0 的位置变成 -100</span></pre>
+<p><code>train_sft.py:83–124</code> 是标准的 LoRA 加 <code>SFTTrainer</code>，没有自定义 loss。loss 是 transformers 内置的交叉熵：在每个标签不是 -100 的位置算 −log p(老师的 token)，再取平均。也就是说，<b>SFT 的"逻辑"全在数据里</b>，训练脚本本身很普通。</p>
+
+<h3>16.5 第 4 站：DAgger</h3>
+<pre><span class="cmt"># agentic/dagger.py:65–73：找接手点</span>
+def takeover_turn(transcript: list[dict], ended: str) -&gt; int:
+    turn = 0
+    for m in transcript:
+        if m["role"] == "assistant":
+            turn += 1
+        elif is_error(m["content"]):               <span class="cmt"># exit 不为 0，或者工具报错</span>
+            return turn                            <span class="cmt"># 第一个错误之后的那一回合</span>
+    return max(turn - 1, 0)                        <span class="cmt"># 没报错（比如答案错了）：换掉最后一回合</span>
+
+<span class="cmt"># agentic/dagger.py:172–190：学生的话只重放，老师的话才训练（节选）</span>
+while turn &lt; k + args.max_teacher_turns:
+    if turn &lt; k:                                   <span class="cmt"># 出错之前：重放学生自己的话</span>
+        new = r["turn_ids"][turn]
+        trained = False
+    else:                                          <span class="cmt"># 从出错处开始：老师来说</span>
+        msg = ask_teacher(messages, fmt.tools, args.teacher)
+        <span class="sp">…</span>
+        new = fmt.assistant_ids((msg.get("content") or "").strip(), calls)
+        trained = True
+    <span class="sp">…</span>
+<span class="tr">    ids, labels = ids + new, labels + (new if trained else [-100] * len(new))</span></pre>
+<p>标出来的第 190 行，就是 DAgger 和 SFT 唯一的区别：老师的 token 保留，学生的 token 变成 -100。这些样本通过 <code>build_sft_dataset.py --extra</code> 并进 SFT 数据，再用同一个 <code>train_sft.py</code> 训练。<b>DAgger 没有新的训练代码，只是换了数据。</b>6.3 节那条真实样本，就是这段代码的输出。</p>
+
+<h3 id="s16-6">16.6 第 5 站：GRPO（我们的代码 + TRL 源码）</h3>
+<p>我们这边的代码只做两件事：</p>
+<ul>
+  <li><code>agentic/train_agentic.py:65</code> 的 <code>final_answer_reward</code>：堵住钻空子的最终答案奖励（8.6 节）。</li>
+  <li><code>agentic/train_agentic.py:182–225</code>：给每道训练题配一个环境，交给 TRL 的 <code>GRPOTrainer</code>。</li>
+</ul>
+<pre><span class="cmt"># agentic/train_agentic.py:214–225</span>
+trainer = GRPOTrainer(
+    model=model,
+    reward_funcs=[final_answer_reward],   <span class="cmt"># 我们加的最终答案奖励</span>
+    args=config,                          <span class="cmt"># G=4、温度、β 等，见第 186 行</span>
+    train_dataset=train_ds,
+    processing_class=tokenizer,
+    peft_config=peft_config,              <span class="cmt"># LoRA，和 SFT 一样</span>
+    environment_factory=factories,        <span class="cmt"># 每道题一个 HarnessEnv</span>
+)</pre>
+<p>TRL 会把环境的 <code>get_reward</code> 自动加成第二个奖励（<code>grpo_trainer.py</code> 第 761–782 行），两个奖励的权重都是 1。</p>
+<p>算法本身在 TRL 里：<code>.venv/lib/python3.12/site-packages/trl/trainer/grpo_trainer.py</code>。这个文件有三千多行，只需要看三处：</p>
+<ol class="steps">
+  <li><b>第 2071 行 <code>_tool_call_loop</code>：</b>TRL 版的 <code>rollout</code>。第 2078 行的 <code>tool_mask</code> 和我们的 mask 一样，工具结果记 0、不训练。</li>
+  <li><b>第 2934–2958 行，算优势：</b>就是 8.2 节的公式。</li>
+  <li><b>第 3240–3294 行，算 loss：</b>把优势乘到每个 token 上。</li>
+</ol>
+<pre><span class="cmt"># grpo_trainer.py:2934–2958：算优势（节选，删去了其他配置的分支）</span>
+rewards = (rewards_per_func * self.reward_weights.to(device).unsqueeze(0)).nansum(dim=1)   <span class="cmt"># 两个奖励相加</span>
+mean_grouped_rewards = torch.nanmean(rewards.view(-1, num_generations), dim=1)              <span class="cmt"># 每组 4 次的平均</span>
+mean_grouped_rewards = mean_grouped_rewards.repeat_interleave(num_generations, dim=0)
+std_rewards = nanstd(rewards.view(-1, num_generations), dim=1)                               <span class="cmt"># 每组的标准差</span>
+std_rewards = std_rewards.repeat_interleave(num_generations, dim=0)
+<span class="tr">advantages = rewards - mean_grouped_rewards</span>                <span class="cmt"># 比组平均好多少</span>
+<span class="tr">advantages = advantages / (std_rewards + 1e-4)</span>              <span class="cmt"># 再除以标准差；全对或全错时 A = 0</span></pre>
+<pre><span class="cmt"># grpo_trainer.py:3240–3327：算 loss（节选）</span>
+old_per_token_logps = per_token_logps.detach() if old_per_token_logps is None else old_per_token_logps
+log_ratio = per_token_logps - old_per_token_logps          <span class="cmt"># 每批只更新一次时，值恒为 0</span>
+log_importance_weights = log_ratio
+coef_1 = torch.exp(log_importance_weights)                 <span class="cmt"># 值恒为 1，但梯度是 ∇log p</span>
+coef_2 = torch.clamp(coef_1, 1 - self.epsilon_low, 1 + self.epsilon_high)   <span class="cmt"># 裁剪到 [0.8, 1.2]</span>
+per_token_loss1 = coef_1 * advantages
+per_token_loss2 = coef_2 * advantages
+<span class="tr">per_token_loss = -torch.min(per_token_loss1, per_token_loss2)</span>
+<span class="sp">…</span>
+per_token_loss = per_token_loss + self.beta * per_token_kl     <span class="cmt"># 第 3327 行：KL"拴绳"，β=0.04</span></pre>
+<div class="callout key"><span class="tag">GRPO 的 loss，就是"乘了 A 的 SFT loss"</span>
+<p>我们每批数据只更新一次，所以第 3240 行的"旧概率"就是现在的概率，只是用 <code>detach()</code> 截断了梯度。于是 <code>coef_1</code> 的值恒为 1，但它对参数的梯度是 ∇log p；裁剪范围 [0.8, 1.2] 包含 1，裁剪不起作用。所以每个 token 的梯度是：</p>
+<p style="text-align:center"><b>GRPO：−A · ∇log p(学生自己的 token)　　SFT：−∇log p(老师的 token)</b></p>
+<p>GRPO 等于把 SFT 的 loss 乘上 A，训练的 token 换成学生自己生成的。A &gt; 0 时提高这次尝试里每个 token 的概率，A &lt; 0 时降低，A = 0 时什么也不改。这就是 16.1 节那张图的意思。</p></div>
+<details class="deep"><summary>深入一点：为什么 coef_1 的值是 1，梯度却不是 0</summary>
+  <p><code>detach()</code> 的意思是"把这个数当成常数，不对它求导"。所以 <code>log p − log p.detach()</code> 的值是 0，但对参数求导时只有前一项有梯度，等于 ∇log p。再套一层 exp：值是 exp(0) = 1，梯度是 exp(0) · ∇log p = ∇log p。</p>
+  <p>写成这种绕弯的样子，是为了兼容"每批数据更新多次"的配置：那时旧概率和新概率不再相等，<code>coef_1</code> 就是两者的比值（重要性采样），裁剪也开始起作用，防止一次改得太多。我们的配置用不到这一点。</p>
+</details>
+
+<h3>16.7 第 6 站：评测</h3>
+<p><code>agentic/eval_agentic.py:85</code> 的 <code>run_attempt</code> 用的还是同一个 <code>rollout</code>，判卷用的还是 <code>verify_quicksort</code>：</p>
+<pre><span class="cmt"># agentic/eval_agentic.py:95–99（节选）</span>
+files_pass = bool(details.get("main_pass") and details.get("heldout_pass") and details.get("input_matches"))
+answer_ok = final_answer_ok(ep["final_answer"], numbers)
+<span class="sp">…</span>
+<span class="tr">"passed": files_pass and answer_ok,</span>            <span class="cmt"># 严格通过：文件对，并且最终答案对</span></pre>
+<p>造数据、训练、评测用的是同一个循环、同一个判卷函数，评测结果和训练目标说的才是同一件事（第 10 章）。</p>
+
+<h3 id="s16-8">16.8 边读边跑</h3>
+<p>下面这些命令都只加载分词器，不加载模型权重，不占多少内存，可以放心跑：</p>
+<pre>cd rl-demo
+uv run python agentic/chat_format.py   <span class="cmt"># 格式自检，约 6 秒，最后应输出 chat_format self_check passed</span>
+less outputs/sft-v3-preview.txt        <span class="cmt"># 一条 SFT 样本，[[ ]] 里是参与训练的部分</span></pre>
+<p>最值得看的是一条 DAgger 样本：</p>
+<pre>uv run python -c "
+import json, sys; sys.path.insert(0, 'agentic')
+from transformers import AutoTokenizer
+from chat_format import ChatFormat
+from build_sft_dataset import preview
+fmt = ChatFormat(AutoTokenizer.from_pretrained('Qwen/Qwen3-1.7B'))
+print(preview(fmt, json.loads(open('outputs/dagger/episodes.jsonl').readline())))" | less</pre>
+<p>你会看到 6.3 节那条样本：学生把 <code>FILE *f</code> 声明了两次，编译报 <code>redefinition of 'f'</code>。<code>[[</code> 正好从报错后的下一个回合开始，前面学生说的话都不训练。</p>
+<p>想统计全部训练数据里到底训练了什么（调用了哪些工具、跑了哪些命令、写了哪些文件、C 代码里调用了哪些库函数），跑第 11 章最后一条命令 <code>audit_training_data.py</code>。</p>
+
+<h3>16.9 读代码时别被误导的地方</h3>
+<p>有几处是早期多任务版本留下的，读的时候跳过即可：</p>
+<ul>
+  <li><code>agentic/train_agentic.py</code> 开头的说明和默认参数是旧的。说明里写的奖励是"测试通过 + 受保护文件没被改"，用法是 <code>--tasks fix-window</code>；默认参数是每组 2 次、学习率 1e-5、β=0。实际参数记录在 <code>outputs/grpo-v5/run_info.json</code>：每组 4 次、16 步、学习率 2e-5、β=0.04，完整命令见第 11 章。</li>
+  <li><code>agentic/tasks.py</code> 前半部分有三道 Python 题（WINDOW、SUM、PARSE，大约第 41–165 行），<code>agentic/env.py</code> 第 198–233 行 <code>get_reward</code> 的后半段也是给它们用的。快排任务用不到。</li>
+  <li><code>agentic/README.md</code> 的复现命令里没有 GRPO 这一步，以第 11 章为准。</li>
+</ul>
+<p class="muted" style="margin-top:40px">这份讲义是一个本地文件，不加载任何外部资源。图表的颜色经过色盲安全校验，支持浅色和深色模式。每张图都附有表格视图。</p>
+</section>
+</main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  function el(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(tag, attrs, parent, content) { var t = el(tag, attrs, parent); t.textContent = content; return t; }
+
+  /* ---------- tooltip ---------- */
+  var tip = document.getElementById("tooltip");
+  function fillTip(title, rows, excerpt) {
+    while (tip.firstChild) tip.removeChild(tip.firstChild);
+    if (title) { var t = document.createElement("div"); t.className = "tt-title"; t.textContent = title; tip.appendChild(t); }
+    rows.forEach(function (r) {
+      var row = document.createElement("div"); row.className = "tt-row";
+      var key = document.createElement("span"); key.className = "key " + (r.cls || "s1"); row.appendChild(key);
+      var v = document.createElement("strong"); v.textContent = r.value; row.appendChild(v);
+      var n = document.createElement("span"); n.className = "nm"; n.textContent = r.name; row.appendChild(n);
+      tip.appendChild(row);
+    });
+    if (excerpt) { var x = document.createElement("div"); x.className = "excerpt"; x.textContent = excerpt; tip.appendChild(x); }
+    tip.hidden = false;
+  }
+  function placeTip(x, y) {
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + 14, top = y + 14;
+    if (left + w > window.innerWidth - 8) left = x - w - 14;
+    if (top + h > window.innerHeight - 8) top = y - h - 14;
+    tip.style.left = Math.max(8, left) + "px";
+    tip.style.top = Math.max(8, top) + "px";
+  }
+  function placeTipAt(node) { var r = node.getBoundingClientRect(); placeTip(r.left + r.width / 2, r.top); }
+  function hideTip() { tip.hidden = true; }
+  function bindTip(node, getContent) {
+    node.addEventListener("pointermove", function (e) { var c = getContent(e); fillTip(c.title, c.rows, c.excerpt); placeTip(e.clientX, e.clientY); });
+    node.addEventListener("pointerleave", hideTip);
+    node.addEventListener("focus", function () { var c = getContent(null); fillTip(c.title, c.rows, c.excerpt); placeTipAt(node); });
+    node.addEventListener("blur", hideTip);
+  }
+
+  /* bar with a 4px rounded data end and a square baseline end */
+  function barPath(x0, y, w, h, r) {
+    if (w <= 0) return "";
+    r = Math.min(r, w, h / 2);
+    return "M" + x0 + "," + y + " H" + (x0 + w - r) + " Q" + (x0 + w) + "," + y + " " + (x0 + w) + "," + (y + r) +
+      " V" + (y + h - r) + " Q" + (x0 + w) + "," + (y + h) + " " + (x0 + w - r) + "," + (y + h) + " H" + x0 + " Z";
+  }
+
+  /* ---------- horizontal bars (single or grouped) ---------- */
+  function hbars(container, cfg) {
+    var series = cfg.series, rows = cfg.rows, max = cfg.max;
+    var width = cfg.width || 520, labelW = cfg.labelW || 130, barH = cfg.barH || 18, gap = 2, rowGap = cfg.rowGap || 16;
+    var nS = series.length, rowH = nS * barH + (nS - 1) * gap;
+    var top = 6, bottom = 26, plotX = labelW, plotW = width - labelW - 52;
+    var height = top + rows.length * (rowH + rowGap) - rowGap + bottom;
+    var svg = el("svg", { viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": container.getAttribute("data-label") || "", "class": "chart" }, container);
+    cfg.ticks.forEach(function (t) {
+      var x = plotX + plotW * t / max;
+      el("line", { x1: x, x2: x, y1: top - 2, y2: height - bottom + 2, "class": t === 0 ? "axis" : "grid" }, svg);
+      txt("text", { x: x, y: height - bottom + 17, "class": "tick", "text-anchor": "middle" }, svg, String(t));
+    });
+    rows.forEach(function (row, i) {
+      var y0 = top + i * (rowH + rowGap);
+      txt("text", { x: plotX - 10, y: y0 + rowH / 2, "class": "rowlabel", "text-anchor": "end", "dominant-baseline": "middle" }, svg, row.label);
+      row.values.forEach(function (v, j) {
+        var y = y0 + j * (barH + gap), w = plotW * v / max, s = series[j];
+        var g = el("g", { "class": "mark", tabindex: "0", "aria-label": row.label + "，" + s.name + "：" + cfg.fmt(v) }, svg);
+        el("rect", { x: plotX - labelW + 4, y: y - 1, width: labelW + plotW + 40, height: barH + 2, "class": "hit" }, g);
+        if (w > 0) el("path", { d: barPath(plotX, y, w, barH, 4), "class": s.cls }, g);
+        txt("text", { x: plotX + w + 6, y: y + barH / 2, "class": "value", "dominant-baseline": "middle" }, g, cfg.fmt(v));
+        bindTip(g, function () { return { title: row.label, rows: [{ value: cfg.fmt(v), name: s.name, cls: s.cls }] }; });
+      });
+    });
+  }
+
+  /* ---------- line chart with crosshair ---------- */
+  function lineChart(container, cfg) {
+    var width = cfg.width || 640, height = cfg.height || 240;
+    var m = { l: 40, r: cfg.rightPad || 132, t: 12, b: 34 };
+    var pw = width - m.l - m.r, ph = height - m.t - m.b;
+    var xs = cfg.xs, n = xs.length;
+    function X(i) { return m.l + (n === 1 ? 0 : pw * i / (n - 1)); }
+    function Y(v) { return m.t + ph - ph * (v - cfg.yMin) / (cfg.yMax - cfg.yMin); }
+    var svg = el("svg", { viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": container.getAttribute("data-label") || "", "class": "chart" }, container);
+    cfg.yTicks.forEach(function (t) {
+      el("line", { x1: m.l, x2: m.l + pw, y1: Y(t), y2: Y(t), "class": t === cfg.yMin ? "axis" : "grid" }, svg);
+      txt("text", { x: m.l - 8, y: Y(t), "class": "tick", "text-anchor": "end", "dominant-baseline": "middle" }, svg, cfg.yFmt ? cfg.yFmt(t) : String(t));
+    });
+    xs.forEach(function (x, i) {
+      if (cfg.xEvery && (i % cfg.xEvery !== 0) && i !== n - 1) return;
+      txt("text", { x: X(i), y: m.t + ph + 18, "class": "tick", "text-anchor": "middle" }, svg, String(x));
+    });
+    if (cfg.xLabel) txt("text", { x: m.l + pw, y: m.t + ph + 32, "class": "axislabel", "text-anchor": "end" }, svg, cfg.xLabel);
+    cfg.series.forEach(function (s) {
+      var d = s.values.map(function (v, i) { return (i ? "L" : "M") + X(i) + "," + Y(v); }).join(" ");
+      el("path", { d: d, "class": "line " + s.cls }, svg);
+    });
+    cfg.series.forEach(function (s) {
+      s.values.forEach(function (v, i) { el("circle", { cx: X(i), cy: Y(v), r: cfg.dotR || 4, "class": "dot " + s.cls }, svg); });
+      var last = s.values[n - 1];
+      el("line", { x1: X(n - 1) + 10, x2: X(n - 1) + 24, y1: Y(last) + (s.labelDy || 0), y2: Y(last) + (s.labelDy || 0), "class": "line " + s.cls }, svg);
+      txt("text", { x: X(n - 1) + 30, y: Y(last) + (s.labelDy || 0), "class": "rowlabel", "dominant-baseline": "middle" }, svg, s.endLabel || s.name);
+    });
+    if (cfg.annotate) cfg.annotate(svg, X, Y);
+    var cross = el("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ph, "class": "crosshair", visibility: "hidden" }, svg);
+    var overlay = el("rect", { x: m.l - 6, y: m.t, width: pw + 12, height: ph, "class": "hit", tabindex: "0",
+      "aria-label": (container.getAttribute("data-label") || "") + "，用左右方向键逐点查看" }, svg);
+    var idx = 0;
+    function show(i, evt) {
+      idx = Math.max(0, Math.min(n - 1, i));
+      cross.setAttribute("x1", X(idx)); cross.setAttribute("x2", X(idx)); cross.setAttribute("visibility", "visible");
+      fillTip(cfg.xName + " " + xs[idx], cfg.series.map(function (s) { return { value: cfg.fmt(s.values[idx]), name: s.name, cls: s.cls }; }));
+      if (evt) placeTip(evt.clientX, evt.clientY); else placeTipAt(overlay);
+    }
+    function nearest(evt) {
+      var pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+      var p = pt.matrixTransform(svg.getScreenCTM().inverse());
+      return Math.round((p.x - m.l) / (pw / Math.max(1, n - 1)));
+    }
+    overlay.addEventListener("pointermove", function (e) { show(nearest(e), e); });
+    overlay.addEventListener("pointerleave", function () { cross.setAttribute("visibility", "hidden"); hideTip(); });
+    overlay.addEventListener("focus", function () { show(idx, null); });
+    overlay.addEventListener("blur", function () { cross.setAttribute("visibility", "hidden"); hideTip(); });
+    overlay.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight") { show(idx + 1, null); e.preventDefault(); }
+      if (e.key === "ArrowLeft") { show(idx - 1, null); e.preventDefault(); }
+    });
+  }
+
+  function fillTable(tbody, rows) {
+    rows.forEach(function (cells) {
+      var tr = document.createElement("tr");
+      cells.forEach(function (c, i) { var td = document.createElement("td"); if (i > 0 || typeof c === "number") td.className = "num"; td.textContent = String(c); tr.appendChild(td); });
+      tbody.appendChild(tr);
+    });
+  }
+
+  /* ---------- data (from rl-demo/outputs reports) ---------- */
+  var of12 = function (v) { return v + "/12"; };
+  hbars(document.getElementById("chart-results-py"), {
+    series: [{ name: "严格通过", cls: "s1" }], max: 12, ticks: [0, 3, 6, 9, 12], fmt: of12, labelW: 120, width: 440,
+    rows: [{ label: "基线", values: [0] }, { label: "SFT v3（格式修好）", values: [6] }, { label: "SFT v4（+DAgger）", values: [12] }]
+  });
+  hbars(document.getElementById("chart-results-wb"), {
+    series: [{ name: "严格通过", cls: "s1" }], max: 12, ticks: [0, 3, 6, 9, 12], fmt: of12, labelW: 120, width: 440,
+    rows: [{ label: "基线", values: [0] }, { label: "SFT-wombat v4", values: [12] }]
+  });
+  hbars(document.getElementById("chart-t1"), {
+    series: [{ name: "完全通过", cls: "s1" }, { name: "文件正确", cls: "s2" }], max: 24, ticks: [0, 6, 12, 18, 24],
+    fmt: function (v) { return v + "/24"; }, labelW: 168, width: 600, barH: 16, rowGap: 18,
+    rows: [{ label: "SFT v4", values: [17, 21] }, { label: "GRPO：只奖励文件", values: [0, 21] }, { label: "GRPO：+ 答案奖励", values: [18, 20] }]
+  });
+
+  var loss = [0.5228, 0.4504, 0.2489, 0.1658, 0.1239, 0.0877, 0.0610, 0.0796, 0.0395, 0.0516, 0.0380, 0.0321, 0.0328, 0.0315, 0.0331, 0.0255, 0.0242, 0.0286, 0.0353, 0.0192, 0.0447];
+  lineChart(document.getElementById("chart-loss"), {
+    xs: loss.map(function (_, i) { return i + 1; }), xName: "第", xLabel: "训练步", xEvery: 4, yMin: 0, yMax: 0.6, yTicks: [0, 0.2, 0.4, 0.6],
+    yFmt: function (t) { return t.toFixed(1); }, fmt: function (v) { return v.toFixed(3); }, height: 210, rightPad: 90,
+    series: [{ name: "loss", cls: "s1", values: loss, endLabel: "0.045" }],
+    annotate: function (svg, X, Y) { txt("text", { x: X(0) + 8, y: Y(loss[0]), "class": "value", "dominant-baseline": "middle" }, svg, "0.52"); }
+  });
+  fillTable(document.querySelector("#loss-table tbody"), loss.map(function (v, i) { return [i + 1, v.toFixed(4)]; }));
+
+  var hacked = [1, 1, 3, 0, 2, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0];
+  var fixed = [1, 4, 2, 1, 3, 1, 4, 1, 1, 3, 3, 4, 3, 2, 2, 2];
+  lineChart(document.getElementById("chart-steps"), {
+    xs: hacked.map(function (_, i) { return i + 1; }), xName: "第", xLabel: "GRPO 步", xEvery: 3, yMin: 0, yMax: 4, yTicks: [0, 1, 2, 3, 4],
+    fmt: function (v) { return v + "/4"; }, height: 230, rightPad: 150,
+    series: [
+      { name: "只奖励文件", cls: "s2", values: hacked, endLabel: "只奖励文件" },
+      { name: "+ 答案奖励", cls: "s1", values: fixed, endLabel: "+ 答案奖励" }
+    ]
+  });
+  fillTable(document.querySelector("#steps-table tbody"), hacked.map(function (v, i) { return [i + 1, v + "/4", fixed[i] + "/4"]; }));
+
+  /* ---------- token strip (SFT v3 example 1, real token counts) ---------- */
+  var segs = [
+    { n: "系统提示", t: 61, tr: false, x: "You are a coding agent working in a workspace. Use the provided tools…" },
+    { n: "工具说明（3 个工具的 JSON）", t: 368, tr: false, x: "# Tools … <tools> read_file / run_command / write_file </tools>" },
+    { n: "题目", t: 311, tr: false, x: "In your workspace, create a directory named qsort. Write qsort/quicksort.c …" },
+    { n: "生成开头（考场预先写好）", t: 7, tr: false, x: "<|im_start|>assistant\n<think>\n\n</think>\n\n" },
+    { n: "第 1 轮：mkdir qsort", t: 22, tr: true, x: "<tool_call>\n{\"name\": \"run_command\", \"arguments\": {\"command\": \"mkdir qsort\"}}\n</tool_call><|im_end|>" },
+    { n: "结果：exit=0（+下一轮开头）", t: 20, tr: false, x: "<tool_response>\nexit=0\n</tool_response>" },
+    { n: "第 2 轮：写 quicksort.c", t: 416, tr: true, x: "<tool_call>\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"qsort/quicksort.c\", \"content\": \"#include <stdio.h>…\"}}\n</tool_call><|im_end|>" },
+    { n: "结果：Wrote qsort/quicksort.c", t: 30, tr: false, x: "<tool_response>\nWrote qsort/quicksort.c (968 bytes).\n</tool_response>" },
+    { n: "第 3 轮：写 input.txt", t: 57, tr: true, x: "<tool_call>\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"qsort/input.txt\", \"content\": \"34 7 23 32 5 62 32 2 6 9 -3 41\"}}\n</tool_call><|im_end|>" },
+    { n: "结果：Wrote qsort/input.txt", t: 27, tr: false, x: "<tool_response>\nWrote qsort/input.txt (30 bytes).\n</tool_response>" },
+    { n: "第 4 轮：编译运行", t: 45, tr: true, x: "<tool_call>\n{\"name\": \"run_command\", \"arguments\": {\"command\": \"cd qsort && gcc -std=c11 -O2 -Wall -o qsort quicksort.c && ./qsort\"}}\n</tool_call><|im_end|>" },
+    { n: "结果：exit=0", t: 20, tr: false, x: "<tool_response>\nexit=0\n</tool_response>" },
+    { n: "第 5 轮：读 sorted.txt", t: 24, tr: true, x: "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"qsort/sorted.txt\"}}\n</tool_call><|im_end|>" },
+    { n: "结果：排好序的 12 个数", t: 47, tr: false, x: "<tool_response>\n-3\n2\n5\n…\n62\n</tool_response>" },
+    { n: "最终回答", t: 31, tr: true, x: "-3\n2\n5\n6\n7\n9\n23\n32\n32\n34\n41\n62<|im_end|>" }
+  ];
+  var total = segs.reduce(function (a, s) { return a + s.t; }, 0);
+  var strip = document.getElementById("token-strip");
+  segs.forEach(function (s, i) {
+    var d = document.createElement("div");
+    d.className = "seg " + (s.tr ? "train" : "ctx");
+    d.style.flex = s.t + " 1 0";
+    d.tabIndex = 0;
+    d.setAttribute("aria-label", s.n + "，" + s.t + " 个 token，" + (s.tr ? "参与训练" : "不参与训练"));
+    if (s.t / total > 0.12) { var sp = document.createElement("span"); sp.textContent = s.n.split("（")[0] + " · " + s.t; d.appendChild(sp); }
+    bindTip(d, function () {
+      return { title: "第 " + (i + 1) + " 段 · " + s.n, rows: [{ value: s.t + " token", name: s.tr ? "参与训练" : "上下文，不训练", cls: s.tr ? "s1" : "ctx" }], excerpt: s.x };
+    });
+    strip.appendChild(d);
+  });
+  fillTable(document.querySelector("#token-table tbody"), segs.map(function (s, i) { return [i + 1, s.n, s.t, s.tr ? "训练" : "上下文"]; }));
+  var toggle = document.getElementById("strip-toggle");
+  toggle.addEventListener("click", function () {
+    var on = toggle.getAttribute("aria-pressed") !== "true";
+    toggle.setAttribute("aria-pressed", on ? "true" : "false");
+    strip.classList.toggle("focus-train", on);
+  });
+
+  /* ---------- GRPO advantage calculator ---------- */
+  var calc = document.getElementById("calc");
+  var inputs = calc.querySelectorAll("input[type=number]");
+  var advBox = document.getElementById("chart-adv");
+  var summary = document.getElementById("calc-summary");
+  function render() {
+    var r = [];
+    inputs.forEach(function (inp) { var v = parseFloat(inp.value); r.push(isNaN(v) ? 0 : Math.max(0, Math.min(1, v))); });
+    var n = r.length, mean = r.reduce(function (a, b) { return a + b; }, 0) / n;
+    var varS = r.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (n - 1);
+    var std = Math.sqrt(varS);
+    var adv = r.map(function (v) { return std < 1e-9 ? 0 : (v - mean) / (std + 1e-4); });
+    while (summary.firstChild) summary.removeChild(summary.firstChild);
+    function add(t, strong) { var s = document.createElement(strong ? "strong" : "span"); s.textContent = t; summary.appendChild(s); }
+    add("组平均 "); add(mean.toFixed(3), true); add("，组标准差 "); add(std.toFixed(3), true); add("。");
+    if (std < 1e-9) add(" 4 次分数完全相同，优势全是 0，这一组不产生任何学习信号。");
+    else add(" 优势 = (奖励 − 平均) ÷ 标准差：高于平均的回答会被加强，低于平均的会被削弱。");
+    while (advBox.firstChild) advBox.removeChild(advBox.firstChild);
+    var width = 520, rowH = 22, gap = 10, labelW = 130, valW = 56;
+    var height = n * (rowH + gap) - gap + 22;
+    var cx = labelW + (width - labelW - valW) / 2, half = (width - labelW - valW) / 2 - 8, lim = 2;
+    var svg = el("svg", { viewBox: "0 0 " + width + " " + height, role: "img", "aria-label": "每次 rollout 的优势", "class": "chart" }, advBox);
+    el("line", { x1: cx, x2: cx, y1: 0, y2: n * (rowH + gap) - gap, "class": "axis" }, svg);
+    [-2, -1, 1, 2].forEach(function (t) { el("line", { x1: cx + half * t / lim, x2: cx + half * t / lim, y1: 0, y2: n * (rowH + gap) - gap, "class": "grid" }, svg); });
+    [-2, -1, 0, 1, 2].forEach(function (t) { txt("text", { x: cx + half * t / lim, y: height - 4, "class": "tick", "text-anchor": "middle" }, svg, (t > 0 ? "+" : "") + t); });
+    adv.forEach(function (a, i) {
+      var y = i * (rowH + gap), w = half * Math.min(Math.abs(a), lim) / lim;
+      txt("text", { x: labelW - 10, y: y + rowH / 2, "class": "rowlabel", "text-anchor": "end", "dominant-baseline": "middle" }, svg, "r" + (i + 1) + " = " + r[i].toFixed(2));
+      var g = el("g", { "class": "mark", tabindex: "0", "aria-label": "第 " + (i + 1) + " 次，奖励 " + r[i].toFixed(2) + "，优势 " + a.toFixed(2) }, svg);
+      el("rect", { x: labelW, y: y - 2, width: width - labelW, height: rowH + 4, "class": "hit" }, g);
+      if (w > 0.5) {
+        if (a > 0) el("path", { d: barPath(cx, y, w, rowH, 4), "class": "s1" }, g);
+        else el("path", { d: barPath(cx, y, w, rowH, 4), "class": "neg", transform: "translate(" + (2 * cx) + ",0) scale(-1,1)" }, g);
+      }
+      var lx = a >= 0 ? cx + w + 6 : cx - w - 6;
+      txt("text", { x: lx, y: y + rowH / 2, "class": "value", "text-anchor": a >= 0 ? "start" : "end", "dominant-baseline": "middle" }, g, (a > 0 ? "+" : "") + a.toFixed(2));
+      bindTip(g, function () { return { title: "第 " + (i + 1) + " 次 rollout", rows: [{ value: (a > 0 ? "+" : "") + a.toFixed(2), name: "优势（奖励 " + r[i].toFixed(2) + "）", cls: a >= 0 ? "s1" : "neg" }] }; });
+    });
+  }
+  inputs.forEach(function (inp) { inp.addEventListener("input", render); });
+  calc.querySelectorAll("[data-preset]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var vals = b.getAttribute("data-preset").split(",");
+      inputs.forEach(function (inp, i) { inp.value = vals[i]; });
+      render();
+    });
+  });
+  render();
+
+  /* ---------- toc highlight + progress ---------- */
+  var links = Array.prototype.slice.call(document.querySelectorAll("#toc-list a"));
+  var targets = links.map(function (a) { return document.querySelector(a.getAttribute("href")); });
+  var bar = document.getElementById("progress");
+  function onScroll() {
+    var y = window.scrollY + 120, active = 0;
+    targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top + window.scrollY <= y) active = i; });
+    links.forEach(function (a, i) { a.classList.toggle("active", i === active); });
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + "%";
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  /* ---------- theme toggle: system -> light -> dark ---------- */
+  var btn = document.getElementById("theme-btn");
+  var modes = [["", "外观：跟随系统"], ["light", "外观：浅色"], ["dark", "外观：深色"]], mi = 0;
+  btn.addEventListener("click", function () {
+    mi = (mi + 1) % modes.length;
+    if (modes[mi][0]) document.documentElement.setAttribute("data-theme", modes[mi][0]);
+    else document.documentElement.removeAttribute("data-theme");
+    btn.textContent = modes[mi][1];
+  });
+})();
+</script>
+</body>
+</html>

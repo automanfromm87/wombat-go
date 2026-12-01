@@ -1,0 +1,84 @@
+# Real Postgres for wombatd: a StatefulSet with a persistent volume, not the
+# in-memory store. One replica: Postgres itself is the single writer here,
+# and wombatd's store tables are created on first start. The password comes
+# from the wombatd-secrets Secret, created by setup.sh and never committed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wombat-postgres
+  namespace: wombat
+  labels:
+    app: wombat-postgres
+spec:
+  # Headless: wombat-postgres.wombat.svc.cluster.local resolves to the pod.
+  clusterIP: None
+  selector:
+    app: wombat-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wombat-postgres
+  namespace: wombat
+  labels:
+    app: wombat-postgres
+spec:
+  serviceName: wombat-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wombat-postgres
+  template:
+    metadata:
+      labels:
+        app: wombat-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          env:
+            - name: POSTGRES_USER
+              value: wombat
+            - name: POSTGRES_DB
+              value: wombat
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wombatd-secrets
+                  key: postgres-password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "wombat", "-d", "wombat"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "wombat", "-d", "wombat"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,0 +1,88 @@
+# wombatd: one long-running replica against the Postgres StatefulSet.
+# The model is NOT in this pod: it is host Ollama, reached at
+# host.docker.internal:11434 (verified reachable from a pod in this
+# cluster). No OPENAI_API_KEY is set on purpose: an empty api_key in the
+# config falls back to that variable, and Ollama wants no key at all.
+# The image is loaded into the node's image store by setup.sh
+# (docker save + ctr import via kubectl debug node): a locally built
+# image is not visible to the Docker Desktop node otherwise.
+# Strategy Recreate: the workspace PVC is ReadWriteOnce, so a rolling
+# replacement pod could not mount it while the old one still holds it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wombatd
+  namespace: wombat
+  labels:
+    app: wombatd
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wombatd
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: wombatd
+    spec:
+      containers:
+        - name: wombatd
+          image: wombatd:local
+          imagePullPolicy: Never
+          args: ["-config", "/etc/wombatd/wombatd.yaml"]
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: config
+              mountPath: /etc/wombatd
+              readOnly: true
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          # /api/health stays open even with a bearer token, so probes
+          # need no Authorization header.
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+      volumes:
+        - name: config
+          secret:
+            secretName: wombatd-config
+            # 384 decimal = 0600: the config file can hold secrets, and
+            # wombatd warns when it is readable by others.
+            defaultMode: 384
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: wombat-workspace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wombatd
+  namespace: wombat
+  labels:
+    app: wombatd
+spec:
+  selector:
+    app: wombatd
+  ports:
+    - port: 8080
+      targetPort: 8080
+  type: ClusterIP
